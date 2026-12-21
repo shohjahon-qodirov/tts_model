@@ -11,6 +11,12 @@ export VOICES_DIR="${VOICES_DIR:-$DATA/voices}" HF_HUB_DISABLE_TELEMETRY=1 PYTHO
 COSYVOICE_COMMIT=074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
 mkdir -p "$DATA" "$CACHE_DIR" "$VOICES_DIR"
 
+# The first run takes 15-30 minutes. Answer on the API port meanwhile, so
+# whatever supervises the container (the panel waits for the port) sees it alive.
+mkdir -p /tmp/status && echo '{"ok":false,"status":"installing"}' > /tmp/status/health
+python3 -m http.server 8000 --directory /tmp/status >/dev/null 2>&1 &
+PLACEHOLDER_PID=$!
+
 echo "[bootstrap] system packages"
 apt-get update -qq && apt-get install -y -qq --no-install-recommends git build-essential ffmpeg sox >/dev/null
 
@@ -39,5 +45,7 @@ if [ ! -f "$MODELS_DIR/navoiy-tts/emotion_600h_joint.pt" ] || [ ! -f "$MODELS_DI
 fi
 
 echo "[bootstrap] starting API"
+kill "$PLACEHOLDER_PID" 2>/dev/null || true
+wait "$PLACEHOLDER_PID" 2>/dev/null || true
 cd "$SRC"
 exec "$DATA/venv/bin/uvicorn" server.app:app --host 0.0.0.0 --port 8000 --workers 1
