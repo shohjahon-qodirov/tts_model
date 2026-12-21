@@ -92,3 +92,19 @@ yuklab olib, `scripts/bootstrap.sh` ni ishga tushiradi. Skript CosyVoice,
 Python paketlari va modellarni `/data` volume'iga o'rnatadi, keyin API'ni
 8000-portda ochadi. Birinchi ishga tushish ~15–30 daqiqa oladi, keyingilari
 tez.
+
+## Veb panel (login/parol)
+
+`server/static` ichidagi React panel API bilan birga `/` manzilida ochiladi
+(masalan `https://tts.refo.uz`). Login `PANEL_USER` (standart `admin`), parol
+`PANEL_PASSWORD` dan olinadi. Parol berilmagan bo'lsa, bootstrap birinchi
+ishga tushishda parol yaratib `/data/panel-password` ga yozadi va konteyner
+logiga bir marta chiqaradi. 5 ta noto'g'ri urinishdan keyin IP 15 daqiqaga
+bloklanadi.
+
+Panel sintezni navbat orqali bajaradi (`POST /api/jobs`, keyin
+`GET /api/jobs/{id}`), chunki CPU'da sintez proxy vaqt chegarasidan uzoq
+davom etishi mumkin.
+
+Panel kodini o'zgartirish: `cd web && npm install && npm run build`
+(natija `server/static` ga yoziladi, uni commit qiling).

@@ -10,18 +10,24 @@ import ctypes
 import functools
 import gc
 import hashlib
+import hmac
 import io
 import json
 import logging
 import os
+import queue
+import secrets
 import sys
 import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from server import auth
 
 COSYVOICE_DIR = Path(os.environ.get("COSYVOICE_DIR", "/opt/CosyVoice"))
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", "/models"))
@@ -158,36 +164,14 @@ def _warmup() -> None:
     log.info("warmup audio=%.2fs took=%.2fs rtf=%.2f", seconds, elapsed, elapsed / max(seconds, 1e-6))
 
 
-def _check_key(key: str | None) -> None:
-    if API_KEY and key != API_KEY:
-        raise HTTPException(status_code=401, detail="invalid API key")
-
-
 class TTSRequest(BaseModel):
     text: str = Field(..., min_length=1)
     emotion: str = "calm"
     voice: str = DEFAULT_VOICE
-    speed: float = Field(1.0, gt=0.5, le=2.0)
+    speed: float = Field(1.0, ge=0.5, le=2.0)
 
 
-@app.get("/health")
-def health():
-    return {"ok": "model" in _state, "device": _state.get("device")}
-
-
-@app.get("/emotions")
-def emotions():
-    return [{"name": e["uz"], "tags": e["tag"]} for e in _state.get("emotions", [])]
-
-
-@app.get("/voices")
-def voices():
-    return sorted(_voices())
-
-
-@app.post("/tts")
-def tts(req: TTSRequest, x_api_key: str | None = Header(default=None)):
-    _check_key(x_api_key)
+def _validate(req: TTSRequest) -> tuple[dict, Path]:
     if "model" not in _state:
         raise HTTPException(status_code=503, detail="model is loading")
     if len(req.text) > MAX_CHARS:
@@ -198,14 +182,18 @@ def tts(req: TTSRequest, x_api_key: str | None = Header(default=None)):
     voice = _voices().get(req.voice)
     if voice is None:
         raise HTTPException(status_code=400, detail=f"unknown voice {req.voice!r}")
+    return emotion, voice
 
+
+def _cache_path(req: TTSRequest, emotion: dict, voice: Path) -> Path:
     key = hashlib.sha256(
         json.dumps([req.text, emotion["uz"], req.voice, voice.stat().st_mtime, req.speed, SEED]).encode()
     ).hexdigest()
-    cached = CACHE_DIR / f"{key}.wav"
-    if cached.exists():
-        return FileResponse(cached, media_type="audio/wav", headers={"X-Cache": "hit"})
+    return CACHE_DIR / f"{key}.wav"
 
+
+def _synthesize(req: TTSRequest, emotion: dict, voice: Path, out: Path) -> tuple[float, float]:
+    """Generate speech into `out`. Returns (audio seconds, synthesis seconds)."""
     import torch
     import torchaudio
     from uztts.normalize import normalize
@@ -217,23 +205,166 @@ def tts(req: TTSRequest, x_api_key: str | None = Header(default=None)):
         t0 = time.time()
         chunks = []
         with torch.inference_mode():
-            for out in _state["model"].inference_instruct2(text, instruction, str(voice), stream=False, speed=req.speed):
-                chunks.append(out["tts_speech"].detach().cpu())
+            for o in _state["model"].inference_instruct2(text, instruction, str(voice), stream=False, speed=req.speed):
+                chunks.append(o["tts_speech"].detach().cpu())
         elapsed = time.time() - t0
     if not chunks:
-        raise HTTPException(status_code=500, detail="model returned no audio")
+        raise RuntimeError("model returned no audio")
     audio = torch.cat(chunks, dim=1)
     duration = audio.shape[-1] / SAMPLE_RATE
     log.info("tts chars=%d audio=%.2fs took=%.2fs rtf=%.2f", len(req.text), duration, elapsed, elapsed / duration)
-
     buf = io.BytesIO()
     torchaudio.save(buf, audio, SAMPLE_RATE, format="wav")
-    data = buf.getvalue()
-    tmp = cached.with_suffix(".tmp")
-    tmp.write_bytes(data)
-    tmp.replace(cached)
-    return Response(
-        data,
+    tmp = out.with_suffix(".tmp")
+    tmp.write_bytes(buf.getvalue())
+    tmp.replace(out)
+    return duration, elapsed
+
+
+def _authorized(request: Request) -> bool:
+    if API_KEY and hmac.compare_digest(request.headers.get("x-api-key", ""), API_KEY):
+        return True
+    return auth.session_user(request) is not None
+
+
+def require_auth(request: Request) -> None:
+    if not API_KEY and not auth.PANEL_PASSWORD:
+        return  # nothing configured: open (local development)
+    if not _authorized(request):
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+
+# --------------------------------------------------------------------------
+# Public API (refo.uz backend uses x-api-key)
+# --------------------------------------------------------------------------
+
+@app.get("/health")
+def health():
+    return {"ok": "model" in _state, "device": _state.get("device")}
+
+
+@app.get("/emotions")
+@app.get("/api/emotions")
+def emotions():
+    return [{"name": e["uz"], "tags": e["tag"]} for e in _state.get("emotions", [])]
+
+
+@app.get("/voices")
+@app.get("/api/voices")
+def voices():
+    return sorted(_voices())
+
+
+@app.post("/tts", dependencies=[Depends(require_auth)])
+def tts(req: TTSRequest):
+    emotion, voice = _validate(req)
+    cached = _cache_path(req, emotion, voice)
+    if cached.exists():
+        return FileResponse(cached, media_type="audio/wav", headers={"X-Cache": "hit"})
+    try:
+        duration, elapsed = _synthesize(req, emotion, voice, cached)
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    return FileResponse(
+        cached,
         media_type="audio/wav",
         headers={"X-Cache": "miss", "X-Audio-Seconds": f"{duration:.2f}", "X-Synth-Seconds": f"{elapsed:.2f}"},
     )
+
+
+# --------------------------------------------------------------------------
+# Background jobs: synthesis on CPU takes longer than a proxy timeout, so the
+# panel submits a job and polls it.
+# --------------------------------------------------------------------------
+
+_jobs: dict[str, dict] = {}
+_job_queue: "queue.Queue[str]" = queue.Queue()
+MAX_JOBS_KEPT = 200
+
+
+def _job_public(job: dict) -> dict:
+    pos = None
+    if job["status"] == "queued":
+        queued = [j for j in _jobs.values() if j["status"] == "queued"]
+        queued.sort(key=lambda j: j["created"])
+        pos = next((i for i, j in enumerate(queued) if j["id"] == job["id"]), None)
+    return {k: job[k] for k in ("id", "status", "text", "emotion", "voice", "speed", "created",
+                                "started", "finished", "audio_seconds", "synth_seconds", "error", "cached")} | {"queue_position": pos}
+
+
+def _job_worker() -> None:
+    while True:
+        job_id = _job_queue.get()
+        job = _jobs.get(job_id)
+        if job is None:
+            continue
+        job["status"] = "running"
+        job["started"] = time.time()
+        try:
+            req = job["req"]
+            emotion, voice = _validate(req)
+            duration, elapsed = _synthesize(req, emotion, voice, job["path"])
+            job.update(audio_seconds=round(duration, 2), synth_seconds=round(elapsed, 2), status="done")
+        except Exception as e:  # noqa: BLE001 - report any failure to the panel
+            log.exception("job %s failed", job_id)
+            job.update(status="error", error=str(getattr(e, "detail", e)))
+        job["finished"] = time.time()
+
+
+threading.Thread(target=_job_worker, daemon=True, name="tts-jobs").start()
+
+
+@app.post("/api/jobs", dependencies=[Depends(require_auth)])
+def create_job(req: TTSRequest):
+    emotion, voice = _validate(req)
+    path = _cache_path(req, emotion, voice)
+    job = {
+        "id": secrets.token_urlsafe(9), "req": req, "path": path, "text": req.text, "emotion": emotion["uz"],
+        "voice": req.voice, "speed": req.speed, "created": time.time(), "started": None, "finished": None,
+        "audio_seconds": None, "synth_seconds": None, "error": None, "cached": path.exists(),
+        "status": "done" if path.exists() else "queued",
+    }
+    if job["cached"]:
+        job["started"] = job["finished"] = job["created"]
+    _jobs[job["id"]] = job
+    while len(_jobs) > MAX_JOBS_KEPT:
+        _jobs.pop(next(iter(_jobs)))
+    if not job["cached"]:
+        _job_queue.put(job["id"])
+    return _job_public(job)
+
+
+@app.get("/api/jobs", dependencies=[Depends(require_auth)])
+def list_jobs():
+    return [_job_public(j) for j in reversed(list(_jobs.values()))][:50]
+
+
+@app.get("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
+def get_job(job_id: str):
+    job = _jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return _job_public(job)
+
+
+@app.get("/api/jobs/{job_id}/audio", dependencies=[Depends(require_auth)])
+def job_audio(job_id: str):
+    job = _jobs.get(job_id)
+    if job is None or job["status"] != "done" or not job["path"].exists():
+        raise HTTPException(status_code=404, detail="audio not ready")
+    return FileResponse(job["path"], media_type="audio/wav", filename=f"navoiy-{job_id}.wav")
+
+
+# --------------------------------------------------------------------------
+# Panel login and the React app
+# --------------------------------------------------------------------------
+
+app.include_router(auth.router)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+if (STATIC_DIR / "index.html").exists():
+    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def panel_index():
+        return FileResponse(STATIC_DIR / "index.html")

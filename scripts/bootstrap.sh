@@ -51,6 +51,16 @@ if [ ! -f "$MODELS_DIR/navoiy-tts/emotion_600h_joint.pt" ] || [ ! -f "$MODELS_DI
     "$DATA/venv/bin/python" "$SRC/scripts/download_models.py"
 fi
 
+# Panel login: PANEL_PASSWORD from the environment, or one generated once and kept in /data.
+if [ -z "$PANEL_PASSWORD" ]; then
+    export PANEL_PASSWORD_FILE="$DATA/panel-password"
+    if [ ! -s "$PANEL_PASSWORD_FILE" ]; then
+        python3 -c "import secrets;print(secrets.token_urlsafe(12))" > "$PANEL_PASSWORD_FILE"
+        chmod 600 "$PANEL_PASSWORD_FILE"
+        echo "[bootstrap] panel login created: ${PANEL_USER:-admin} / $(cat "$PANEL_PASSWORD_FILE")"
+    fi
+fi
+
 echo "[bootstrap] starting API"
 kill "$PLACEHOLDER_PID" 2>/dev/null || true
 wait "$PLACEHOLDER_PID" 2>/dev/null || true

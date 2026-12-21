@@ -3,3 +3,4 @@ data/
 __pycache__/
 *.wav
 !voices/.gitkeep
+web/node_modules/
