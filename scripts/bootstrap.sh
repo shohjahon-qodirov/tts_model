@@ -10,6 +10,7 @@ export COSYVOICE_DIR="$DATA/CosyVoice" MODELS_DIR="$DATA/models" CACHE_DIR="$DAT
 export VOICES_DIR="${VOICES_DIR:-$DATA/voices}" HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
 COSYVOICE_COMMIT=074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
 mkdir -p "$DATA" "$CACHE_DIR" "$VOICES_DIR"
+rm -rf /root/.cache/pip  # left over from earlier pip-based runs
 
 # The first run takes 15-30 minutes. Answer on the API port meanwhile, so
 # whatever supervises the container (the panel waits for the port) sees it alive.
