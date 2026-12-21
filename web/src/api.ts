@@ -56,3 +56,19 @@ export const api = {
     request<Job>("/api/jobs", { method: "POST", body: JSON.stringify(body) }),
   audioUrl: (id: string) => `/api/jobs/${id}/audio`,
 };
+
+export type ApiToken = {
+  id: string;
+  name: string;
+  prefix: string;
+  created: number;
+  last_used: number | null;
+  uses: number;
+  token?: string;
+};
+
+export const tokensApi = {
+  list: () => request<ApiToken[]>("/api/tokens"),
+  create: (name: string) => request<ApiToken>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) }),
+  remove: (id: string) => request<{ ok: boolean }>(`/api/tokens/${id}`, { method: "DELETE" }),
+};

@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import auth
+from server import auth, tokens
 
 COSYVOICE_DIR = Path(os.environ.get("COSYVOICE_DIR", "/opt/CosyVoice"))
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", "/models"))
@@ -50,7 +50,7 @@ sys.path.insert(0, str(NAVOIY_DIR))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("navoiy")
 
-app = FastAPI(title="Navoiy TTS")
+app = FastAPI(title="Navoiy TTS", docs_url="/api/swagger", redoc_url=None, openapi_url="/api/openapi.json")
 _lock = threading.Lock()
 _state: dict = {}
 
@@ -222,8 +222,12 @@ def _synthesize(req: TTSRequest, emotion: dict, voice: Path, out: Path) -> tuple
 
 
 def _authorized(request: Request) -> bool:
-    if API_KEY and hmac.compare_digest(request.headers.get("x-api-key", ""), API_KEY):
-        return True
+    token = tokens.token_from_request(request)
+    if token:
+        if API_KEY and hmac.compare_digest(token, API_KEY):
+            return True
+        if tokens.check(token):
+            return True
     return auth.session_user(request) is not None
 
 
@@ -360,11 +364,15 @@ def job_audio(job_id: str):
 # --------------------------------------------------------------------------
 
 app.include_router(auth.router)
+app.include_router(tokens.router)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 if (STATIC_DIR / "index.html").exists():
     app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/studio", include_in_schema=False)
+    @app.get("/tokens", include_in_schema=False)
+    @app.get("/docs-api", include_in_schema=False)
     def panel_index():
         return FileResponse(STATIC_DIR / "index.html")

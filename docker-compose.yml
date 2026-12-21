@@ -11,6 +11,9 @@ services:
       API_KEY: ${API_KEY:-}
       TORCH_THREADS: ${TORCH_THREADS:-4}
       MAX_CHARS: ${MAX_CHARS:-2000}
+      PANEL_USER: ${PANEL_USER:-admin}
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-}
+      TOKENS_FILE: /cache/tokens.json
     volumes:
       - ./data/models:/models
       - ./data/cache:/cache

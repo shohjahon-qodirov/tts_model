@@ -108,3 +108,12 @@ davom etishi mumkin.
 
 Panel kodini o'zgartirish: `cd web && npm install && npm run build`
 (natija `server/static` ga yoziladi, uni commit qiling).
+
+## API tokenlar
+
+Panelning "API tokenlar" sahifasida token yaratiladi (`nvt_...`). Token faqat
+yaratilganda bir marta ko'rsatiladi; serverda faqat uning SHA-256 xeshi
+`/data/tokens.json` da saqlanadi. So'rovda `Authorization: Bearer <token>` yoki
+`x-api-key: <token>` yuboriladi. `API_KEY` muhit o'zgaruvchisi ham ishlashda
+davom etadi. To'liq hujjat panelning "API hujjatlari" sahifasida, Swagger esa
+`/api/swagger` da.
