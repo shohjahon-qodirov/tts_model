@@ -97,6 +97,29 @@ def load_model() -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     _state.update(model=model, device=device, emotions=entries, emotion_lookup=lookup)
     log.info("Model ready in %.1fs", time.time() - t0)
+    if os.environ.get("WARMUP", "1") == "1":
+        _warmup()
+
+
+def _warmup() -> None:
+    """Synthesise one sentence so the first real request is not slower, and log the speed."""
+    voice = _voices().get(DEFAULT_VOICE)
+    if voice is None:
+        return
+    import torch
+
+    t0 = time.time()
+    seconds = 0.0
+    with torch.inference_mode():
+        for out in _state["model"].inference_instruct2(
+            "Assalomu alaykum! Refo.uz saytiga xush kelibsiz.",
+            _state["emotion_lookup"]["calm"]["instruct"].strip() + "<|endofprompt|>",
+            str(voice),
+            stream=False,
+        ):
+            seconds += out["tts_speech"].shape[-1] / SAMPLE_RATE
+    elapsed = time.time() - t0
+    log.info("warmup audio=%.2fs took=%.2fs rtf=%.2f", seconds, elapsed, elapsed / max(seconds, 1e-6))
 
 
 def _check_key(key: str | None) -> None:
