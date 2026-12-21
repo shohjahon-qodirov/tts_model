@@ -60,6 +60,12 @@ const PATHS: Record<string, ReactNode> = {
   check: <path d="m5 12 5 5 9-10" />,
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
+  gauge: (
+    <>
+      <path d="M12 14l4-4" />
+      <path d="M3.5 18a9 9 0 1 1 17 0" />
+    </>
+  ),
   sparkle: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   clock: (

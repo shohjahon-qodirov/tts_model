@@ -143,7 +143,19 @@ const qs = (o: Record<string, string | number | undefined | null>) => {
   return s ? `?${s}` : "";
 };
 
+export type Quality = "fast" | "balanced" | "high";
+export type Settings = {
+  quality: Quality;
+  threads: number;
+  active_threads: number;
+  default_threads: number;
+  qualities: Record<Quality, number>;
+  cpu: { model: string; cores: number; avx512: boolean; amx: boolean };
+};
+
 export const adminApi = {
+  settings: () => request<Settings>("/api/settings"),
+  updateSettings: (b: { quality?: Quality; threads?: number }) => send<Settings>("/api/settings", "PUT", b),
   users: () => request<User[]>("/api/users"),
   createUser: (b: { username: string; password: string; role: string }) => send<{ id: number }>("/api/users", "POST", b),
   updateUser: (id: number, b: { role?: string; active?: boolean; password?: string }) => send<{ ok: boolean }>(`/api/users/${id}`, "PATCH", b),

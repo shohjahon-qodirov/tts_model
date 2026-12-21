@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS audit (
     ip TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -152,3 +156,12 @@ def import_legacy_tokens(path: Path) -> None:
 
 def audit(username: str | None, action: str, detail: str = "", ip: str | None = None) -> None:
     ex("INSERT INTO audit (ts, username, action, detail, ip) VALUES (?, ?, ?, ?, ?)", (time.time(), username, action, detail, ip))
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    row = q1("SELECT value FROM settings WHERE key = ?", (key,))
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    ex("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))

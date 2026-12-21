@@ -451,3 +451,24 @@ code.big { font-size: 0.95rem; background: var(--accent-50); color: var(--accent
 .table td .select.compact select { padding-top: 0.35rem; padding-bottom: 0.35rem; }
 .table td { vertical-align: middle; }
 .upload .two-col { display: grid; }
+
+/* ---------- settings ---------- */
+.settings-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr); gap: 1.25rem; align-items: start; }
+@media (max-width: 1000px) { .settings-grid { grid-template-columns: 1fr; } }
+.settings-card { display: grid; gap: 1rem; }
+.settings-card .panel-title { margin: 0; }
+.settings-card > .btn { justify-self: start; }
+.quality-list { display: grid; gap: 0.5rem; }
+.quality { display: flex; align-items: center; gap: 0.85rem; padding: 0.85rem 1rem; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; text-align: left; transition: border-color 0.15s, background 0.15s; }
+.quality:hover:not(:disabled) { border-color: var(--line-strong); }
+.quality.on { border-color: var(--accent); background: var(--accent-50); box-shadow: 0 0 0 1px var(--accent) inset; }
+.quality-radio { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line-strong); flex: none; position: relative; }
+.quality.on .quality-radio { border-color: var(--accent); }
+.quality.on .quality-radio::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent); }
+.quality-text { flex: 1; display: grid; gap: 0.1rem; }
+.quality-text strong { font-size: 0.95rem; }
+.quality-text small { font-size: 0.8rem; color: var(--muted); }
+.cpu-box { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); }
+.cpu-box span { display: grid; }
+.cpu-box strong { color: var(--ink); font-size: 0.88rem; }
+.cpu-box small { font-size: 0.78rem; }

@@ -9,15 +9,17 @@ import Stats from "./pages/Stats";
 import Logs from "./pages/Logs";
 import Users from "./pages/Users";
 import Voices from "./pages/Voices";
+import SettingsPage from "./pages/Settings";
 import { Me } from "./api";
 
-type Route = "/studio" | "/stats" | "/logs" | "/users" | "/voices-admin" | "/tokens" | "/docs-api";
+type Route = "/studio" | "/stats" | "/logs" | "/users" | "/voices-admin" | "/settings" | "/tokens" | "/docs-api";
 const ROUTES: { path: Route; label: string; icon: string; admin?: boolean; group: string }[] = [
   { path: "/studio", label: "Studiya", icon: "wave", group: "Ish" },
   { path: "/stats", label: "Statistika", icon: "chart", group: "Ish" },
   { path: "/logs", label: "Loglar", icon: "list", group: "Ish" },
   { path: "/users", label: "Foydalanuvchilar", icon: "users", admin: true, group: "Boshqaruv" },
   { path: "/voices-admin", label: "Ovozlar", icon: "mic", admin: true, group: "Boshqaruv" },
+  { path: "/settings", label: "Tezlik sozlamalari", icon: "gauge", admin: true, group: "Boshqaruv" },
   { path: "/tokens", label: "API tokenlar", icon: "key", group: "Dasturchilar" },
   { path: "/docs-api", label: "API hujjatlari", icon: "book", group: "Dasturchilar" },
 ];
@@ -133,6 +135,7 @@ export default function App() {
         {active === "/logs" && <Logs isAdmin={isAdmin} onUnauthorized={onUnauthorized} />}
         {active === "/users" && isAdmin && <Users me={me} onUnauthorized={onUnauthorized} />}
         {active === "/voices-admin" && isAdmin && <Voices onUnauthorized={onUnauthorized} />}
+        {active === "/settings" && isAdmin && <SettingsPage onUnauthorized={onUnauthorized} />}
         {active === "/tokens" && <Tokens isAdmin={isAdmin} onUnauthorized={onUnauthorized} onOpenDocs={() => go("/docs-api")} />}
         {active === "/docs-api" && <Docs onOpenTokens={() => go("/tokens")} />}
       </main>

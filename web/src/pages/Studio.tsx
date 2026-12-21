@@ -22,7 +22,7 @@ const SAMPLES = [
   "Bugun 21-dekabr. Toshkentda havo harorati 5 daraja issiq bo'ladi.",
 ];
 const MAX = 2000;
-const RTF = 8; // server01 CPU: seconds of work per second of audio
+const RTF = 5; // server01 CPU (8 cores, fast mode): seconds of work per second of audio
 const CHARS_PER_SEC = 14;
 
 export default function Studio({ onUnauthorized }: { onUnauthorized: () => void }) {

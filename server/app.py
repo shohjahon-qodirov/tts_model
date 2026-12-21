@@ -104,9 +104,7 @@ def load_model() -> None:
     import torch
     from cosyvoice.cli.cosyvoice import CosyVoice2
 
-    threads = int(os.environ.get("TORCH_THREADS", "0"))
-    if threads > 0:
-        torch.set_num_threads(threads)
+    _apply_settings()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     log.info("Loading CosyVoice2 base from %s on %s (torch threads=%d)", BASE_MODEL_DIR, device, torch.get_num_threads())
     t0 = time.time()
@@ -126,6 +124,7 @@ def load_model() -> None:
         log.warning("Checkpoint keys: %d missing, %d unexpected", len(res.missing_keys), len(res.unexpected_keys))
     del state
     model.model.llm.eval()
+    _speedups(model)
     gc.collect()
     try:
         ctypes.CDLL("libc.so.6").malloc_trim(0)  # hand freed load buffers back to the OS
@@ -137,6 +136,125 @@ def load_model() -> None:
     log.info("Model ready in %.1fs", time.time() - t0)
     if os.environ.get("WARMUP", "1") == "1":
         _warmup()
+
+
+# --------------------------------------------------------------------------
+# Speed settings
+# --------------------------------------------------------------------------
+
+# Flow-matching steps per quality mode. CosyVoice's default is 10; the LLM output
+# (the words and timing) is identical across modes, only acoustic detail changes.
+QUALITY_STEPS = {"fast": 5, "balanced": 7, "high": 10}
+DEFAULT_QUALITY = os.environ.get("QUALITY", "fast")
+
+
+def _default_threads() -> int:
+    env = int(os.environ.get("TORCH_THREADS", "0") or 0)
+    return env if env > 0 else (os.cpu_count() or 4)
+
+
+def _settings() -> dict:
+    quality = db.get_setting("quality", DEFAULT_QUALITY)
+    if quality not in QUALITY_STEPS:
+        quality = DEFAULT_QUALITY
+    try:
+        threads = int(db.get_setting("threads", "0") or 0)
+    except ValueError:
+        threads = 0
+    return {"quality": quality, "threads": threads if threads > 0 else _default_threads()}
+
+
+def _apply_settings() -> dict:
+    import torch
+
+    s = _settings()
+    torch.set_num_threads(max(1, min(s["threads"], os.cpu_count() or s["threads"])))
+    _state["flow_steps"] = QUALITY_STEPS[s["quality"]]
+    _state["quality"] = s["quality"]
+    log.info("settings: quality=%s flow_steps=%d threads=%d", s["quality"], _state["flow_steps"], torch.get_num_threads())
+    return s
+
+
+def _speedups(model) -> None:
+    """Exact and configurable speedups for CPU inference.
+
+    1. CosyVoice asks the Qwen2 *causal LM* for hidden states, so every generated
+       speech token also runs the unused 151k-word text head (~136M weights).
+       Calling the inner Qwen2 model gives the same hidden state without it
+       (~25% less LLM time, identical output).
+    2. The flow decoder's step count comes from the quality setting.
+    """
+    enc = model.model.llm.llm
+
+    def forward_one_step(xs, masks, cache=None):
+        out = enc.model.model(
+            inputs_embeds=xs,
+            attention_mask=masks[:, -1, :],
+            use_cache=True,
+            past_key_values=cache,
+            return_dict=True,
+        )
+        return out.last_hidden_state, out.past_key_values
+
+    enc.forward_one_step = forward_one_step
+
+    decoder = model.model.flow.decoder
+    orig_forward = decoder.forward
+
+    def decoder_forward(*args, **kwargs):
+        if "n_timesteps" in kwargs:
+            kwargs["n_timesteps"] = _state.get("flow_steps", kwargs["n_timesteps"])
+        return orig_forward(*args, **kwargs)
+
+    decoder.forward = decoder_forward
+
+
+def _cpu_info() -> dict:
+    name, flags = "", set()
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name") and not name:
+                name = line.split(":", 1)[1].strip()
+            elif line.startswith("flags") and not flags:
+                flags = set(line.split(":", 1)[1].split())
+    except OSError:
+        pass
+    return {
+        "model": name,
+        "cores": os.cpu_count(),
+        "avx512": "avx512f" in flags,
+        "amx": "amx_bf16" in flags,
+    }
+
+
+class SettingsUpdate(BaseModel):
+    quality: str | None = Field(default=None, pattern="^(fast|balanced|high)$")
+    threads: int | None = Field(default=None, ge=0, le=256)
+
+
+@app.get("/api/settings", tags=["admin"])
+def get_settings(_: auth.Principal = Depends(auth.require_admin)):
+    import torch
+
+    return {
+        **_settings(),
+        "active_threads": torch.get_num_threads(),
+        "default_threads": _default_threads(),
+        "qualities": QUALITY_STEPS,
+        "cpu": _cpu_info(),
+    }
+
+
+@app.put("/api/settings", tags=["admin"])
+def put_settings(body: SettingsUpdate, request: Request, p: auth.Principal = Depends(auth.require_admin)):
+    if body.quality is not None:
+        db.set_setting("quality", body.quality)
+    if body.threads is not None:
+        db.set_setting("threads", str(body.threads))
+    with _lock:  # do not change threads under a running synthesis
+        s = _apply_settings()
+    db.audit(p.username, "settings_changed", f"quality={s['quality']} threads={s['threads']}", auth.client_ip(request))
+    return get_settings(p)
 
 
 def _warmup() -> None:
@@ -183,7 +301,7 @@ def _validate(req: TTSRequest) -> tuple[dict, Path]:
 
 def _cache_path(req: TTSRequest, emotion: dict, voice: Path) -> Path:
     key = hashlib.sha256(
-        json.dumps([req.text, emotion["uz"], req.voice, voice.stat().st_mtime, req.speed, SEED]).encode()
+        json.dumps([req.text, emotion["uz"], req.voice, voice.stat().st_mtime, req.speed, SEED, _state.get("flow_steps", 10)]).encode()
     ).hexdigest()
     return CACHE_DIR / f"{key}.wav"
 
@@ -393,5 +511,6 @@ if (STATIC_DIR / "index.html").exists():
     @app.get("/logs", include_in_schema=False)
     @app.get("/users", include_in_schema=False)
     @app.get("/voices-admin", include_in_schema=False)
+    @app.get("/settings", include_in_schema=False)
     def panel_index():
         return FileResponse(STATIC_DIR / "index.html")
