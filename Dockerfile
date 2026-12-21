@@ -16,10 +16,12 @@ RUN git clone https://github.com/FunAudioLLM/CosyVoice.git $COSYVOICE_DIR \
     && rm -rf .git
 
 COPY requirements-cpu.txt /tmp/requirements-cpu.txt
-# openai-whisper's setup.py still imports pkg_resources, which setuptools>=81 dropped.
-RUN pip install "setuptools<81" wheel \
-    && pip install --no-build-isolation openai-whisper==20231117 \
-    && pip install -r /tmp/requirements-cpu.txt
+# uv resolves this set quickly (pip 23 backtracks for a long time).
+# openai-whisper's setup.py imports pkg_resources: build it with setuptools<81.
+RUN pip install uv \
+    && uv pip install --system "setuptools<81" wheel \
+    && uv pip install --system --index-strategy unsafe-best-match \
+        --no-build-isolation-package openai-whisper -r /tmp/requirements-cpu.txt
 
 WORKDIR /app
 COPY server/ /app/server/

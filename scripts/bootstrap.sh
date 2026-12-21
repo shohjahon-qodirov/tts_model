@@ -32,10 +32,14 @@ REQ_HASH="$(sha256sum "$SRC/requirements-cpu.txt" | cut -c1-16)"
 if [ ! -f "$DATA/venv/.req-$REQ_HASH" ]; then
     echo "[bootstrap] python packages (first run takes several minutes)"
     rm -rf "$DATA/venv"
-    python3 -m venv "$DATA/venv"
-    "$DATA/venv/bin/pip" install -q "setuptools<81" wheel
-    "$DATA/venv/bin/pip" install -q --no-build-isolation openai-whisper==20231117
-    "$DATA/venv/bin/pip" install -q -r "$SRC/requirements-cpu.txt"
+    # uv instead of pip: pip 23's resolver backtracks for a long time on this set.
+    python3 -m pip install -q --no-cache-dir uv
+    export UV_CACHE_DIR="$DATA/uv-cache"
+    python3 -m uv venv -q -p python3 "$DATA/venv"
+    python3 -m uv pip install -p "$DATA/venv/bin/python" "setuptools<81" wheel
+    # openai-whisper's setup.py imports pkg_resources: build it with the venv's old setuptools.
+    python3 -m uv pip install -p "$DATA/venv/bin/python" --index-strategy unsafe-best-match \
+        --no-build-isolation-package openai-whisper -r "$SRC/requirements-cpu.txt"
     touch "$DATA/venv/.req-$REQ_HASH"
 fi
 
