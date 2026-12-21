@@ -83,3 +83,12 @@ foydalaning (modelning litsenziya shartlari).
 - `server/app.py`: FastAPI server, Navoiy LLM vaznlarini CosyVoice2'ga yuklaydi
 
 Litsenziya: model va CosyVoice Apache-2.0.
+
+## Panel orqali (SSH'siz) ishga tushirish
+
+Panel faqat rasmiy Docker Hub image'larini ishga tushiradi. Shuning uchun
+`python:3.10-slim-bookworm` image'i ishlatiladi. Konteyner shu repo'ni
+yuklab olib, `scripts/bootstrap.sh` ni ishga tushiradi. Skript CosyVoice,
+Python paketlari va modellarni `/data` volume'iga o'rnatadi, keyin API'ni
+8000-portda ochadi. Birinchi ishga tushish ~15–30 daqiqa oladi, keyingilari
+tez.

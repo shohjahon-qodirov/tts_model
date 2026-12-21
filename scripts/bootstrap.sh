@@ -1,0 +1,43 @@
+#!/bin/sh
+# Start Navoiy TTS inside a stock python:3.10-slim-bookworm container.
+# Used where a custom image cannot be built (e.g. the server panel only runs
+# official Docker Hub images). Everything heavy lives in /data, so restarts
+# reuse the CosyVoice checkout, the venv and the models.
+set -e
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+DATA="${DATA_DIR:-/data}"
+export COSYVOICE_DIR="$DATA/CosyVoice" MODELS_DIR="$DATA/models" CACHE_DIR="$DATA/cache"
+export VOICES_DIR="${VOICES_DIR:-$DATA/voices}" HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
+COSYVOICE_COMMIT=074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
+mkdir -p "$DATA" "$CACHE_DIR" "$VOICES_DIR"
+
+echo "[bootstrap] system packages"
+apt-get update -qq && apt-get install -y -qq --no-install-recommends git build-essential ffmpeg sox >/dev/null
+
+if [ ! -f "$COSYVOICE_DIR/.navoiy-commit" ] || [ "$(cat "$COSYVOICE_DIR/.navoiy-commit")" != "$COSYVOICE_COMMIT" ]; then
+    echo "[bootstrap] CosyVoice $COSYVOICE_COMMIT"
+    rm -rf "$COSYVOICE_DIR"
+    git clone -q https://github.com/FunAudioLLM/CosyVoice.git "$COSYVOICE_DIR"
+    (cd "$COSYVOICE_DIR" && git checkout -q "$COSYVOICE_COMMIT" && git submodule update -q --init --recursive)
+    echo "$COSYVOICE_COMMIT" > "$COSYVOICE_DIR/.navoiy-commit"
+fi
+
+REQ_HASH="$(sha256sum "$SRC/requirements-cpu.txt" | cut -c1-16)"
+if [ ! -f "$DATA/venv/.req-$REQ_HASH" ]; then
+    echo "[bootstrap] python packages (first run takes several minutes)"
+    rm -rf "$DATA/venv"
+    python3 -m venv "$DATA/venv"
+    "$DATA/venv/bin/pip" install -q "setuptools<81" wheel
+    "$DATA/venv/bin/pip" install -q --no-build-isolation openai-whisper==20231117
+    "$DATA/venv/bin/pip" install -q -r "$SRC/requirements-cpu.txt"
+    touch "$DATA/venv/.req-$REQ_HASH"
+fi
+
+if [ ! -f "$MODELS_DIR/navoiy-tts/emotion_600h_joint.pt" ] || [ ! -f "$MODELS_DIR/CosyVoice2-0.5B/flow.pt" ]; then
+    echo "[bootstrap] downloading models (~5.7 GB)"
+    "$DATA/venv/bin/python" "$SRC/scripts/download_models.py"
+fi
+
+echo "[bootstrap] starting API"
+cd "$SRC"
+exec "$DATA/venv/bin/uvicorn" server.app:app --host 0.0.0.0 --port 8000 --workers 1
