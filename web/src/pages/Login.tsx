@@ -1,9 +1,9 @@
 import { FormEvent, useState } from "react";
-import { api, ApiError } from "../api";
+import { api, ApiError, Me } from "../api";
 import { Brand } from "../App";
 import { Icon } from "../ui";
 
-export default function Login({ onLogin }: { onLogin: (u: string) => void }) {
+export default function Login({ onLogin }: { onLogin: (u: Me) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -16,7 +16,7 @@ export default function Login({ onLogin }: { onLogin: (u: string) => void }) {
     setError("");
     try {
       const r = await api.login(username, password);
-      onLogin(r.user);
+      onLogin(r);
     } catch (err) {
       const status = err instanceof ApiError ? err.status : 0;
       setError(
@@ -41,7 +41,7 @@ export default function Login({ onLogin }: { onLogin: (u: string) => void }) {
             <br />
             jonli ovozga aylantiring.
           </h2>
-          <p>10 xil ohang, ovoz klonlash va refo.uz uchun tayyor API.</p>
+          <p>10 xil ohang, ayol va erkak ovozlari, refo.uz uchun tayyor API.</p>
           <div className="bars">
             {Array.from({ length: 36 }).map((_, i) => (
               <i key={i} style={{ height: `${18 + Math.abs(Math.sin(i * 0.7)) * 70}%`, animationDelay: `${i * 0.05}s` }} />

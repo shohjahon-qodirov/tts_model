@@ -5,12 +5,21 @@ import Login from "./pages/Login";
 import Studio from "./pages/Studio";
 import Tokens from "./pages/Tokens";
 import Docs from "./pages/Docs";
+import Stats from "./pages/Stats";
+import Logs from "./pages/Logs";
+import Users from "./pages/Users";
+import Voices from "./pages/Voices";
+import { Me } from "./api";
 
-type Route = "/studio" | "/tokens" | "/docs-api";
-const ROUTES: { path: Route; label: string; icon: string }[] = [
-  { path: "/studio", label: "Studiya", icon: "wave" },
-  { path: "/tokens", label: "API tokenlar", icon: "key" },
-  { path: "/docs-api", label: "API hujjatlari", icon: "book" },
+type Route = "/studio" | "/stats" | "/logs" | "/users" | "/voices-admin" | "/tokens" | "/docs-api";
+const ROUTES: { path: Route; label: string; icon: string; admin?: boolean; group: string }[] = [
+  { path: "/studio", label: "Studiya", icon: "wave", group: "Ish" },
+  { path: "/stats", label: "Statistika", icon: "chart", group: "Ish" },
+  { path: "/logs", label: "Loglar", icon: "list", group: "Ish" },
+  { path: "/users", label: "Foydalanuvchilar", icon: "users", admin: true, group: "Boshqaruv" },
+  { path: "/voices-admin", label: "Ovozlar", icon: "mic", admin: true, group: "Boshqaruv" },
+  { path: "/tokens", label: "API tokenlar", icon: "key", group: "Dasturchilar" },
+  { path: "/docs-api", label: "API hujjatlari", icon: "book", group: "Dasturchilar" },
 ];
 
 function currentRoute(): Route {
@@ -19,13 +28,14 @@ function currentRoute(): Route {
 }
 
 export default function App() {
-  const [user, setUser] = useState<string | null | undefined>(undefined);
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const user = me?.user;
   const [route, setRoute] = useState<Route>(currentRoute());
   const [ready, setReady] = useState<boolean | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    api.me().then((r) => setUser(r.user)).catch(() => setUser(null));
+    api.me().then(setMe).catch(() => setMe(null));
     const onPop = () => setRoute(currentRoute());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -45,20 +55,24 @@ export default function App() {
     setMenuOpen(false);
   }, []);
 
-  const onUnauthorized = useCallback(() => setUser(null), []);
+  const onUnauthorized = useCallback(() => setMe(null), []);
 
   async function logout() {
     await api.logout().catch(() => {});
-    setUser(null);
+    setMe(null);
   }
 
-  if (user === undefined)
+  if (me === undefined)
     return (
       <div className="splash">
         <span className="spinner" />
       </div>
     );
-  if (user === null) return <Login onLogin={setUser} />;
+  if (me === null || !user) return <Login onLogin={setMe} />;
+  const isAdmin = me.role === "admin";
+  const visible = ROUTES.filter((r) => !r.admin || isAdmin);
+  const active = visible.some((r) => r.path === route) ? route : "/studio";
+  const groups = [...new Set(visible.map((r) => r.group))];
 
   return (
     <div className={`shell ${menuOpen ? "menu-open" : ""}`}>
@@ -70,19 +84,26 @@ export default function App() {
           </button>
         </div>
         <nav className="nav">
-          {ROUTES.map((r) => (
-            <a
-              key={r.path}
-              href={r.path}
-              className={route === r.path ? "active" : ""}
-              onClick={(e) => {
-                e.preventDefault();
-                go(r.path);
-              }}
-            >
-              <Icon name={r.icon} />
-              {r.label}
-            </a>
+          {groups.map((g) => (
+            <div key={g} className="nav-group">
+              <span className="nav-label">{g}</span>
+              {visible
+                .filter((r) => r.group === g)
+                .map((r) => (
+                  <a
+                    key={r.path}
+                    href={r.path}
+                    className={active === r.path ? "active" : ""}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      go(r.path);
+                    }}
+                  >
+                    <Icon name={r.icon} />
+                    {r.label}
+                  </a>
+                ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-bottom">
@@ -90,12 +111,15 @@ export default function App() {
             <span className="pulse" />
             <div>
               <strong>{ready ? "Model tayyor" : ready === false ? "Model yuklanmoqda" : "Tekshirilmoqda"}</strong>
-              <small>CosyVoice2 · Navoiy · CPU</small>
+              <small>Navoiy modeli · CPU</small>
             </div>
           </div>
           <div className="user-row">
             <span className="avatar">{user.slice(0, 1).toUpperCase()}</span>
-            <span className="user-name">{user}</span>
+            <span className="user-name">
+              {user}
+              <small>{isAdmin ? "Administrator" : "Foydalanuvchi"}</small>
+            </span>
             <button className="icon-btn" onClick={logout} title="Chiqish" aria-label="Chiqish">
               <Icon name="logout" />
             </button>
@@ -104,9 +128,13 @@ export default function App() {
       </aside>
 
       <main className="content">
-        {route === "/studio" && <Studio onUnauthorized={onUnauthorized} />}
-        {route === "/tokens" && <Tokens onUnauthorized={onUnauthorized} onOpenDocs={() => go("/docs-api")} />}
-        {route === "/docs-api" && <Docs onOpenTokens={() => go("/tokens")} />}
+        {active === "/studio" && <Studio onUnauthorized={onUnauthorized} />}
+        {active === "/stats" && <Stats isAdmin={isAdmin} onUnauthorized={onUnauthorized} />}
+        {active === "/logs" && <Logs isAdmin={isAdmin} onUnauthorized={onUnauthorized} />}
+        {active === "/users" && isAdmin && <Users me={me} onUnauthorized={onUnauthorized} />}
+        {active === "/voices-admin" && isAdmin && <Voices onUnauthorized={onUnauthorized} />}
+        {active === "/tokens" && <Tokens isAdmin={isAdmin} onUnauthorized={onUnauthorized} onOpenDocs={() => go("/docs-api")} />}
+        {active === "/docs-api" && <Docs onOpenTokens={() => go("/tokens")} />}
       </main>
     </div>
   );
@@ -123,7 +151,7 @@ export function Brand() {
         <i />
       </span>
       <span>
-        <strong>Navoiy TTS</strong>
+        <strong>Refo TTS</strong>
         <small>refo.uz</small>
       </span>
     </div>

@@ -1,6 +1,6 @@
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useState } from "react";
-import { api, ApiError, Emotion, Job } from "../api";
-import { Icon, PageHeader, timeAgo } from "../ui";
+import { api, ApiError, Emotion, Job, Voice } from "../api";
+import { Icon, PageHeader, PlayButton, timeAgo } from "../ui";
 
 export const EMOTIONS: Record<string, { label: string; emoji: string }> = {
   xotirjam: { label: "Xotirjam", emoji: "😌" },
@@ -27,10 +27,10 @@ const CHARS_PER_SEC = 14;
 
 export default function Studio({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [emotions, setEmotions] = useState<Emotion[]>([]);
-  const [voices, setVoices] = useState<string[]>([]);
+  const [voices, setVoices] = useState<Voice[]>([]);
   const [text, setText] = useState(SAMPLES[0]);
   const [emotion, setEmotion] = useState("xotirjam");
-  const [voice, setVoice] = useState("default");
+  const [voice, setVoice] = useState("ayol");
   const [speed, setSpeed] = useState(1);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -142,19 +142,33 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
             </div>
           </fieldset>
 
-          <div className="section two-col">
-            <div className="input-group">
-              <label htmlFor="voice">Ovoz</label>
-              <div className="select">
-                <select id="voice" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                  {voices.map((v) => (
-                    <option key={v} value={v}>
-                      {v === "default" ? "Standart ovoz" : v}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <fieldset className="section">
+            <legend>Ovoz</legend>
+            <div className="voice-grid">
+              {voices.map((v) => (
+                <div
+                  key={v.name}
+                  role="button"
+                  tabIndex={0}
+                  className={`voice-card ${voice === v.name ? "on" : ""}`}
+                  onClick={() => setVoice(v.name)}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setVoice(v.name)}
+                  aria-pressed={voice === v.name}
+                >
+                  <span className={`voice-avatar ${v.gender}`}>
+                    <Icon name={v.gender === "male" ? "male" : v.gender === "female" ? "female" : "mic"} size={18} />
+                  </span>
+                  <span className="voice-text">
+                    <strong>{v.label}</strong>
+                    <small>{v.gender === "male" ? "Erkak" : v.gender === "female" ? "Ayol" : "Boshqa"}{v.builtin ? "" : " · maxsus"}</small>
+                  </span>
+                  <PlayButton src={api.voiceSample(v.name)} />
+                </div>
+              ))}
             </div>
+          </fieldset>
+
+          <div className="section">
             <div className="input-group">
               <label htmlFor="speed">
                 Tezlik <span className="badge">{speed.toFixed(1)}×</span>
@@ -171,9 +185,9 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
                 onChange={(e) => setSpeed(Number(e.target.value))}
               />
               <div className="range-ticks">
-                <span>0.5×</span>
-                <span>1×</span>
-                <span>2×</span>
+                <span>0.5× sekin</span>
+                <span>1× oddiy</span>
+                <span>2× tez</span>
               </div>
             </div>
           </div>
@@ -218,7 +232,7 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
                       <span className="history-main">
                         <span className="history-text">{j.text}</span>
                         <span className="history-meta">
-                          {emotionLabel(j.emotion)} · {timeAgo(j.created)}
+                          {emotionLabel(j.emotion)} · {voiceLabel(voices, j.voice)} · {timeAgo(j.created)}
                           {j.audio_seconds ? ` · ${j.audio_seconds.toFixed(1)} s` : ""}
                         </span>
                       </span>
@@ -261,6 +275,7 @@ function JobView({ job, now }: { job: Job; now: number }) {
       <audio key={job.id} controls autoPlay src={api.audioUrl(job.id)} />
       <div className="tags">
         <span className="tag">{EMOTIONS[job.emotion]?.emoji} {emotionLabel(job.emotion)}</span>
+        <span className="tag">{job.voice === "erkak" ? "♂" : job.voice === "ayol" || job.voice === "default" ? "♀" : "🎙"} {job.voice}</span>
         {job.audio_seconds != null && <span className="tag">{job.audio_seconds.toFixed(1)} s ovoz</span>}
         {job.synth_seconds != null && <span className="tag">{job.synth_seconds.toFixed(0)} s da tayyor</span>}
         {job.cached && <span className="tag accent">Keshdan</span>}
@@ -272,4 +287,8 @@ function JobView({ job, now }: { job: Job; now: number }) {
       </a>
     </div>
   );
+}
+
+function voiceLabel(voices: Voice[], name: string) {
+  return voices.find((v) => v.name === name)?.label ?? name;
 }

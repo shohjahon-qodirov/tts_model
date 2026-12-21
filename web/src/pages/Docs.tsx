@@ -16,7 +16,7 @@ const TTS_EXAMPLES: Record<Lang, string> = {
   curl: `curl -X POST ${BASE}/tts \\
   -H "Authorization: Bearer $NAVOIY_TOKEN" \\
   -H "Content-Type: application/json" \\
-  -d '{"text": "Assalomu alaykum!", "emotion": "mehribon", "speed": 1.0}' \\
+  -d '{"text": "Assalomu alaykum!", "emotion": "mehribon", "voice": "erkak"}' \\
   -o salom.wav`,
   js: `const res = await fetch("${BASE}/tts", {
   method: "POST",
@@ -162,7 +162,7 @@ const SECTIONS = [
 export default function Docs({ onOpenTokens }: { onOpenTokens: () => void }) {
   return (
     <div className="page docs">
-      <PageHeader title="API hujjatlari" subtitle="Navoiy TTS'ni o'z saytingiz yoki ilovangizga ulang.">
+      <PageHeader title="API hujjatlari" subtitle="Refo TTS'ni o'z saytingiz yoki ilovangizga ulang.">
         <a className="btn secondary" href="/api/swagger" target="_blank" rel="noreferrer">
           Swagger
         </a>
@@ -237,7 +237,7 @@ export default function Docs({ onOpenTokens }: { onOpenTokens: () => void }) {
                   <tr>
                     <td><code>voice</code></td>
                     <td>string</td>
-                    <td>Ovoz nomi (<code>GET /api/voices</code>). Standart: <code>default</code>.</td>
+                    <td>Ovoz: <code>ayol</code> yoki <code>erkak</code>, yoki admin qo'shgan ovoz nomi (<code>GET /api/voices</code>). Standart: <code>ayol</code>.</td>
                   </tr>
                   <tr>
                     <td><code>speed</code></td>
@@ -281,7 +281,7 @@ export default function Docs({ onOpenTokens }: { onOpenTokens: () => void }) {
               <p>Ohanglar ro'yxati.</p>
             </Endpoint>
             <Endpoint method="GET" path="/api/voices">
-              <p>Mavjud ovozlar.</p>
+              <p>Mavjud ovozlar: <code>name</code>, <code>label</code>, <code>gender</code> (female/male/other).</p>
             </Endpoint>
             <Endpoint method="GET" path="/health">
               <p>

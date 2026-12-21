@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, ApiToken, tokensApi } from "../api";
 import { CopyButton, Icon, PageHeader, timeAgo } from "../ui";
 
-export default function Tokens({ onUnauthorized, onOpenDocs }: { onUnauthorized: () => void; onOpenDocs: () => void }) {
+export default function Tokens({ isAdmin, onUnauthorized, onOpenDocs }: { isAdmin: boolean; onUnauthorized: () => void; onOpenDocs: () => void }) {
   const [tokens, setTokens] = useState<ApiToken[] | null>(null);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<ApiToken | null>(null);
@@ -58,7 +58,7 @@ export default function Tokens({ onUnauthorized, onOpenDocs }: { onUnauthorized:
 
   return (
     <div className="page">
-      <PageHeader title="API tokenlar" subtitle="Saytingiz yoki ilovangiz TTS API'ga shu tokenlar bilan murojaat qiladi.">
+      <PageHeader title="API tokenlar" subtitle={isAdmin ? "Barcha foydalanuvchilarning tokenlari. Har bir token bilan qilingan so'rov egasining nomidan loglanadi." : "Saytingiz yoki ilovangiz TTS API'ga shu tokenlar bilan murojaat qiladi."}>
         <button className="btn secondary" onClick={onOpenDocs}>
           <Icon name="book" />
           Hujjatlar
@@ -119,6 +119,7 @@ export default function Tokens({ onUnauthorized, onOpenDocs }: { onUnauthorized:
             <thead>
               <tr>
                 <th>Nomi</th>
+                {isAdmin && <th>Egasi</th>}
                 <th>Token</th>
                 <th>Yaratilgan</th>
                 <th>Oxirgi ishlatilgan</th>
@@ -130,6 +131,7 @@ export default function Tokens({ onUnauthorized, onOpenDocs }: { onUnauthorized:
               {tokens.map((t) => (
                 <tr key={t.id}>
                   <td className="strong">{t.name}</td>
+                  {isAdmin && <td>{t.owner}</td>}
                   <td>
                     <code className="token-prefix">{t.prefix}…</code>
                   </td>

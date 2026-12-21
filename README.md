@@ -1,4 +1,4 @@
-# Navoiy TTS API (refo.uz uchun)
+# Refo TTS (Navoiy TTS modeli asosida, refo.uz uchun)
 
 [aisha-org/navoiy-tts](https://huggingface.co/aisha-org/navoiy-tts) modelini
 (CosyVoice2-0.5B asosidagi o'zbekcha TTS) HTTP API sifatida ishga tushiradi.
@@ -60,13 +60,14 @@ curl -X POST http://127.0.0.1:8100/tts \
 
 Javob sarlavhalari: `X-Cache` (hit/miss), `X-Audio-Seconds`, `X-Synth-Seconds`.
 
-## Ovoz (reference audio)
+## Ovozlar (reference audio)
 
-Model ovozni qisqa namunadan oladi. Standart ovoz modelning o'z demo
-yozuvi (`demo/calm_intro.wav`). O'z ovozingizni qo'shish uchun `voices/`
-papkasiga toza, qisqa (5–15 s) WAV qo'ying, masalan `voices/refo.wav`, va
-`"voice": "refo"` deb yuboring. Faqat ovoz egasi rozilik bergan yozuvdan
-foydalaning (modelning litsenziya shartlari).
+Model ovozni qisqa namunadan nusxalaydi. O'rnatilgan ovozlar: `ayol`
+(standart, `default` ham shu) va `erkak` (CosyVoice namuna yozuvlari).
+Administrator panelning "Ovozlar" sahifasida yangi ovoz yuklaydi (3–30 s,
+bitta odam, shovqinsiz); fayllar `VOICES_DIR` (`/data/voices`) ga yoziladi.
+So'rovda `"voice": "<kod>"` yuboriladi. Faqat ovoz egasi rozilik bergan
+yozuvdan foydalaning: yuklash formasi rozilik belgisisiz qabul qilmaydi.
 
 ## Sozlamalar (`.env`)
 
@@ -109,11 +110,22 @@ davom etishi mumkin.
 Panel kodini o'zgartirish: `cd web && npm install && npm run build`
 (natija `server/static` ga yoziladi, uni commit qiling).
 
+## Rollar, loglar, statistika
+
+Ma'lumotlar SQLite bazasida (`/data/navoiy.db`): foydalanuvchilar, tokenlar,
+har bir sintez so'rovi logi va audit (kirish, token/foydalanuvchi/ovoz
+o'zgarishlari). Birinchi ishga tushishda `PANEL_USER` administrator sifatida
+yaratiladi. Rollar:
+
+- `user`: studiya, o'z tokenlari, o'z loglari va statistikasi.
+- `admin`: bundan tashqari barcha foydalanuvchilar loglari, audit, umumiy
+  statistika, foydalanuvchilar va ovozlarni boshqarish.
+
 ## API tokenlar
 
 Panelning "API tokenlar" sahifasida token yaratiladi (`nvt_...`). Token faqat
-yaratilganda bir marta ko'rsatiladi; serverda faqat uning SHA-256 xeshi
-`/data/tokens.json` da saqlanadi. So'rovda `Authorization: Bearer <token>` yoki
+yaratilganda bir marta ko'rsatiladi; bazada faqat uning SHA-256 xeshi
+saqlanadi. Token egasining nomidan ishlaydi va loglarda ko'rinadi. So'rovda `Authorization: Bearer <token>` yoki
 `x-api-key: <token>` yuboriladi. `API_KEY` muhit o'zgaruvchisi ham ishlashda
 davom etadi. To'liq hujjat panelning "API hujjatlari" sahifasida, Swagger esa
 `/api/swagger` da.

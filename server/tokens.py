@@ -1,87 +1,43 @@
-"""API tokens managed from the web panel.
+"""Personal API tokens.
 
-Tokens look like `nvt_<random>`. Only their SHA-256 hash is stored (in
-TOKENS_FILE, default /data/tokens.json), so a token is shown once, when created.
-Clients send it as `Authorization: Bearer <token>` or `x-api-key: <token>`.
+Tokens look like `nvt_<random>` and belong to a user. Only their SHA-256 hash
+is stored, so a token is shown once, when created. Clients send it as
+`Authorization: Bearer <token>` or `x-api-key: <token>`; requests made with it
+are logged under the token's owner.
 """
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import secrets
-import threading
 import time
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from server import auth
+from server import db
+from server.auth import Principal, client_ip, require_session
 
-TOKENS_FILE = Path(os.environ.get("TOKENS_FILE", Path(os.environ.get("DATA_DIR", "/data")) / "tokens.json"))
-_lock = threading.Lock()
-_tokens: list[dict] | None = None
+_last_write: dict[str, float] = {}
 
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _load() -> list[dict]:
-    global _tokens
-    if _tokens is None:
-        try:
-            _tokens = json.loads(TOKENS_FILE.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            _tokens = []
-    return _tokens
+def check(token: str) -> Principal | None:
+    row = db.q1(
+        "SELECT t.id, t.name, u.id AS uid, u.username, u.role, u.active FROM tokens t "
+        "JOIN users u ON u.id = t.user_id WHERE t.hash = ?",
+        (_hash(token),),
+    )
+    if not row or not row["active"]:
+        return None
+    now = time.time()
+    db.ex("UPDATE tokens SET uses = uses + 1, last_used = ? WHERE id = ?", (now, row["id"]))
+    return Principal(row["uid"], row["username"], row["role"], "token", row["name"])
 
 
-def _save() -> None:
-    TOKENS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = TOKENS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_tokens, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(TOKENS_FILE)
-
-
-def token_from_request(request: Request) -> str | None:
-    header = request.headers.get("authorization", "")
-    if header.lower().startswith("bearer "):
-        return header[7:].strip()
-    return request.headers.get("x-api-key") or None
-
-
-def check(token: str) -> bool:
-    """True if `token` is an active panel token; records its last use."""
-    digest = _hash(token)
-    with _lock:
-        for t in _load():
-            if secrets.compare_digest(t["hash"], digest):
-                now = time.time()
-                if now - (t.get("last_used") or 0) > 60:  # write at most once a minute
-                    t["last_used"] = now
-                    t["uses"] = t.get("uses", 0) + 1
-                    _save()
-                else:
-                    t["uses"] = t.get("uses", 0) + 1
-                return True
-    return False
-
-
-def _require_session(request: Request) -> str:
-    user = auth.session_user(request)
-    if user is None:
-        raise HTTPException(status_code=401, detail="not logged in")
-    return user
-
-
-router = APIRouter(prefix="/api/tokens", dependencies=[Depends(_require_session)])
-
-
-def _public(t: dict) -> dict:
-    return {k: t.get(k) for k in ("id", "name", "prefix", "created", "last_used", "uses")}
+router = APIRouter(prefix="/api/tokens")
 
 
 class CreateToken(BaseModel):
@@ -89,31 +45,33 @@ class CreateToken(BaseModel):
 
 
 @router.get("")
-def list_tokens():
-    with _lock:
-        return [_public(t) for t in reversed(_load())]
+def list_tokens(p: Principal = Depends(require_session)):
+    sql = (
+        "SELECT t.id, t.name, t.prefix, t.created, t.last_used, t.uses, u.username AS owner "
+        "FROM tokens t JOIN users u ON u.id = t.user_id "
+    )
+    if p.is_admin:
+        return db.q(sql + "ORDER BY t.created DESC")
+    return db.q(sql + "WHERE t.user_id = ? ORDER BY t.created DESC", (p.id,))
 
 
 @router.post("")
-def create_token(body: CreateToken):
+def create_token(body: CreateToken, request: Request, p: Principal = Depends(require_session)):
     token = "nvt_" + secrets.token_urlsafe(30)
-    entry = {
-        "id": secrets.token_hex(6), "name": body.name.strip(), "prefix": token[:10],
-        "hash": _hash(token), "created": time.time(), "last_used": None, "uses": 0,
-    }
-    with _lock:
-        _load().append(entry)
-        _save()
-    return _public(entry) | {"token": token}
+    entry = {"id": secrets.token_hex(6), "name": body.name.strip(), "prefix": token[:10], "created": time.time()}
+    db.ex(
+        "INSERT INTO tokens (id, user_id, name, prefix, hash, created) VALUES (?, ?, ?, ?, ?, ?)",
+        (entry["id"], p.id, entry["name"], entry["prefix"], _hash(token), entry["created"]),
+    )
+    db.audit(p.username, "token_created", entry["name"], client_ip(request))
+    return entry | {"last_used": None, "uses": 0, "owner": p.username, "token": token}
 
 
 @router.delete("/{token_id}")
-def delete_token(token_id: str):
-    with _lock:
-        items = _load()
-        kept = [t for t in items if t["id"] != token_id]
-        if len(kept) == len(items):
-            raise HTTPException(status_code=404, detail="token not found")
-        items[:] = kept
-        _save()
+def delete_token(token_id: str, request: Request, p: Principal = Depends(require_session)):
+    row = db.q1("SELECT t.name, t.user_id, u.username FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?", (token_id,))
+    if not row or (row["user_id"] != p.id and not p.is_admin):
+        raise HTTPException(status_code=404, detail="token not found")
+    db.ex("DELETE FROM tokens WHERE id = ?", (token_id,))
+    db.audit(p.username, "token_deleted", f"{row['name']} ({row['username']})", client_ip(request))
     return {"ok": True}

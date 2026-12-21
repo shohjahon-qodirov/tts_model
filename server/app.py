@@ -1,4 +1,4 @@
-"""HTTP API for Navoiy TTS (CosyVoice2-0.5B + Navoiy LLM checkpoint).
+"""HTTP API for Refo TTS (Navoiy TTS model (CosyVoice2-0.5B + Navoiy LLM checkpoint).
 
 Runs on CPU or GPU. One model instance is loaded at startup; requests are
 synthesised one at a time, and finished WAVs are cached on disk by request
@@ -10,7 +10,6 @@ import ctypes
 import functools
 import gc
 import hashlib
-import hmac
 import io
 import json
 import logging
@@ -27,7 +26,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import auth, tokens
+from server import admin, auth, db, tokens
+from server import voices as voices_mod
 
 COSYVOICE_DIR = Path(os.environ.get("COSYVOICE_DIR", "/opt/CosyVoice"))
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", "/models"))
@@ -36,9 +36,8 @@ NAVOIY_DIR = Path(os.environ.get("NAVOIY_DIR", MODELS_DIR / "navoiy-tts"))
 CHECKPOINT = Path(os.environ.get("CHECKPOINT", NAVOIY_DIR / "emotion_600h_joint.pt"))
 EMOTIONS_FILE = Path(os.environ.get("EMOTIONS_FILE", NAVOIY_DIR / "emotions_40h.json"))
 VOICES_DIR = Path(os.environ.get("VOICES_DIR", "/voices"))
-DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "default")
+DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "ayol")
 CACHE_DIR = Path(os.environ.get("CACHE_DIR", "/cache"))
-API_KEY = os.environ.get("API_KEY", "")
 MAX_CHARS = int(os.environ.get("MAX_CHARS", "2000"))
 SEED = int(os.environ.get("SEED", "1986"))
 SAMPLE_RATE = 24000
@@ -50,7 +49,7 @@ sys.path.insert(0, str(NAVOIY_DIR))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("navoiy")
 
-app = FastAPI(title="Navoiy TTS", docs_url="/api/swagger", redoc_url=None, openapi_url="/api/openapi.json")
+app = FastAPI(title="Refo TTS", docs_url="/api/swagger", redoc_url=None, openapi_url="/api/openapi.json")
 _lock = threading.Lock()
 _state: dict = {}
 
@@ -76,12 +75,7 @@ def _load_emotions() -> tuple[list[dict], dict[str, dict]]:
 
 
 def _voices() -> dict[str, Path]:
-    voices = {p.stem: p for p in sorted(VOICES_DIR.glob("*.wav"))}
-    if "default" not in voices:
-        demo = NAVOIY_DIR / "demo" / "calm_intro.wav"
-        if demo.exists():
-            voices["default"] = demo
-    return voices
+    return {name: v["path"] for name, v in voices_mod.all_voices().items()}
 
 
 def _disable_onnx_arena() -> None:
@@ -105,6 +99,8 @@ def _disable_onnx_arena() -> None:
 
 @app.on_event("startup")
 def load_model() -> None:
+    auth.init()
+    db.import_legacy_tokens(Path(os.environ.get("TOKENS_FILE", db.DB_FILE.parent / "tokens.json")))
     import torch
     from cosyvoice.cli.cosyvoice import CosyVoice2
 
@@ -179,7 +175,7 @@ def _validate(req: TTSRequest) -> tuple[dict, Path]:
     emotion = _state["emotion_lookup"].get(req.emotion.lower().strip("[]"))
     if emotion is None:
         raise HTTPException(status_code=400, detail=f"unknown emotion {req.emotion!r}")
-    voice = _voices().get(req.voice)
+    voice = voices_mod.resolve(req.voice)
     if voice is None:
         raise HTTPException(status_code=400, detail=f"unknown voice {req.voice!r}")
     return emotion, voice
@@ -221,21 +217,14 @@ def _synthesize(req: TTSRequest, emotion: dict, voice: Path, out: Path) -> tuple
     return duration, elapsed
 
 
-def _authorized(request: Request) -> bool:
-    token = tokens.token_from_request(request)
-    if token:
-        if API_KEY and hmac.compare_digest(token, API_KEY):
-            return True
-        if tokens.check(token):
-            return True
-    return auth.session_user(request) is not None
-
-
-def require_auth(request: Request) -> None:
-    if not API_KEY and not auth.PANEL_PASSWORD:
-        return  # nothing configured: open (local development)
-    if not _authorized(request):
-        raise HTTPException(status_code=401, detail="unauthorized")
+def _log(p: auth.Principal, request: Request, req: TTSRequest, emotion: str, *, cached: bool, status: str,
+         error: str | None = None, audio: float | None = None, synth: float | None = None) -> None:
+    db.ex(
+        "INSERT INTO requests (ts, user_id, username, source, token_name, ip, chars, text, emotion, voice, speed, "
+        "cached, status, error, audio_seconds, synth_seconds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (time.time(), p.id, p.username, "panel" if p.via == "session" else "api", p.token_name, auth.client_ip(request),
+         len(req.text), req.text[:500], emotion, req.voice, req.speed, int(cached), status, error, audio, synth),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -253,27 +242,33 @@ def emotions():
     return [{"name": e["uz"], "tags": e["tag"]} for e in _state.get("emotions", [])]
 
 
-@app.get("/voices")
-@app.get("/api/voices")
-def voices():
-    return sorted(_voices())
-
-
-@app.post("/tts", dependencies=[Depends(require_auth)])
-def tts(req: TTSRequest):
+@app.post("/tts")
+def tts(req: TTSRequest, request: Request, p: auth.Principal = Depends(auth.require_user)):
     emotion, voice = _validate(req)
     cached = _cache_path(req, emotion, voice)
     if cached.exists():
+        _log(p, request, req, emotion["uz"], cached=True, status="ok", audio=_wav_seconds(cached))
         return FileResponse(cached, media_type="audio/wav", headers={"X-Cache": "hit"})
     try:
         duration, elapsed = _synthesize(req, emotion, voice, cached)
     except RuntimeError as e:
+        _log(p, request, req, emotion["uz"], cached=False, status="error", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
+    _log(p, request, req, emotion["uz"], cached=False, status="ok", audio=duration, synth=elapsed)
     return FileResponse(
         cached,
         media_type="audio/wav",
         headers={"X-Cache": "miss", "X-Audio-Seconds": f"{duration:.2f}", "X-Synth-Seconds": f"{elapsed:.2f}"},
     )
+
+
+def _wav_seconds(path: Path) -> float | None:
+    try:
+        import soundfile
+
+        return round(soundfile.info(str(path)).duration, 2)
+    except Exception:  # noqa: BLE001 - duration is informational
+        return None
 
 
 # --------------------------------------------------------------------------
@@ -309,27 +304,32 @@ def _job_worker() -> None:
             emotion, voice = _validate(req)
             duration, elapsed = _synthesize(req, emotion, voice, job["path"])
             job.update(audio_seconds=round(duration, 2), synth_seconds=round(elapsed, 2), status="done")
+            _log(job["principal"], job["request"], req, job["emotion"], cached=False, status="ok", audio=duration, synth=elapsed)
         except Exception as e:  # noqa: BLE001 - report any failure to the panel
             log.exception("job %s failed", job_id)
             job.update(status="error", error=str(getattr(e, "detail", e)))
+            _log(job["principal"], job["request"], req, job["emotion"], cached=False, status="error", error=job["error"])
         job["finished"] = time.time()
 
 
 threading.Thread(target=_job_worker, daemon=True, name="tts-jobs").start()
 
 
-@app.post("/api/jobs", dependencies=[Depends(require_auth)])
-def create_job(req: TTSRequest):
+@app.post("/api/jobs")
+def create_job(req: TTSRequest, request: Request, p: auth.Principal = Depends(auth.require_user)):
     emotion, voice = _validate(req)
     path = _cache_path(req, emotion, voice)
     job = {
         "id": secrets.token_urlsafe(9), "req": req, "path": path, "text": req.text, "emotion": emotion["uz"],
         "voice": req.voice, "speed": req.speed, "created": time.time(), "started": None, "finished": None,
         "audio_seconds": None, "synth_seconds": None, "error": None, "cached": path.exists(),
-        "status": "done" if path.exists() else "queued",
+        "status": "done" if path.exists() else "queued", "owner": p.username, "principal": p,
+        "request": _RequestInfo(request),
     }
     if job["cached"]:
         job["started"] = job["finished"] = job["created"]
+        job["audio_seconds"] = _wav_seconds(path)
+        _log(p, request, req, emotion["uz"], cached=True, status="ok", audio=job["audio_seconds"])
     _jobs[job["id"]] = job
     while len(_jobs) > MAX_JOBS_KEPT:
         _jobs.pop(next(iter(_jobs)))
@@ -338,23 +338,36 @@ def create_job(req: TTSRequest):
     return _job_public(job)
 
 
-@app.get("/api/jobs", dependencies=[Depends(require_auth)])
-def list_jobs():
-    return [_job_public(j) for j in reversed(list(_jobs.values()))][:50]
+class _RequestInfo:
+    """What _log needs from a request, kept after the request has finished."""
+
+    def __init__(self, request: Request):
+        self.headers = dict(request.headers)
+        self.client = request.client
 
 
-@app.get("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
-def get_job(job_id: str):
+def _own_job(job_id: str, p: auth.Principal) -> dict:
     job = _jobs.get(job_id)
-    if job is None:
+    if job is None or (job["owner"] != p.username and not p.is_admin):
         raise HTTPException(status_code=404, detail="job not found")
-    return _job_public(job)
+    return job
 
 
-@app.get("/api/jobs/{job_id}/audio", dependencies=[Depends(require_auth)])
-def job_audio(job_id: str):
-    job = _jobs.get(job_id)
-    if job is None or job["status"] != "done" or not job["path"].exists():
+@app.get("/api/jobs")
+def list_jobs(p: auth.Principal = Depends(auth.require_user)):
+    mine = [j for j in _jobs.values() if j["owner"] == p.username]
+    return [_job_public(j) for j in reversed(mine)][:50]
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str, p: auth.Principal = Depends(auth.require_user)):
+    return _job_public(_own_job(job_id, p))
+
+
+@app.get("/api/jobs/{job_id}/audio")
+def job_audio(job_id: str, p: auth.Principal = Depends(auth.require_user)):
+    job = _own_job(job_id, p)
+    if job["status"] != "done" or not job["path"].exists():
         raise HTTPException(status_code=404, detail="audio not ready")
     return FileResponse(job["path"], media_type="audio/wav", filename=f"navoiy-{job_id}.wav")
 
@@ -365,6 +378,8 @@ def job_audio(job_id: str):
 
 app.include_router(auth.router)
 app.include_router(tokens.router)
+app.include_router(admin.router)
+app.include_router(voices_mod.router)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 if (STATIC_DIR / "index.html").exists():
@@ -374,5 +389,9 @@ if (STATIC_DIR / "index.html").exists():
     @app.get("/studio", include_in_schema=False)
     @app.get("/tokens", include_in_schema=False)
     @app.get("/docs-api", include_in_schema=False)
+    @app.get("/stats", include_in_schema=False)
+    @app.get("/logs", include_in_schema=False)
+    @app.get("/users", include_in_schema=False)
+    @app.get("/voices-admin", include_in_schema=False)
     def panel_index():
         return FileResponse(STATIC_DIR / "index.html")

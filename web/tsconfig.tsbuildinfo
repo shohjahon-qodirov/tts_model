@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/ui.tsx","./src/pages/Docs.tsx","./src/pages/Login.tsx","./src/pages/Studio.tsx","./src/pages/Tokens.tsx"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/ui.tsx","./src/pages/Docs.tsx","./src/pages/Login.tsx","./src/pages/Logs.tsx","./src/pages/Stats.tsx","./src/pages/Studio.tsx","./src/pages/Tokens.tsx","./src/pages/Users.tsx","./src/pages/Voices.tsx"],"version":"5.9.3"}
