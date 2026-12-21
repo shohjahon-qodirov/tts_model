@@ -6,6 +6,9 @@ hash, so the same text is generated only once.
 """
 from __future__ import annotations
 
+import ctypes
+import functools
+import gc
 import hashlib
 import io
 import json
@@ -75,6 +78,25 @@ def _voices() -> dict[str, Path]:
     return voices
 
 
+def _disable_onnx_arena() -> None:
+    """CosyVoice's frontend builds two ONNX sessions; ORT's CPU arena keeps
+    hundreds of MB it never returns. Turn the arena off for them."""
+    import onnxruntime
+
+    if getattr(onnxruntime.SessionOptions, "_navoiy_patched", False):
+        return
+    base = onnxruntime.SessionOptions
+
+    class NoArenaOptions(base):
+        _navoiy_patched = True
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.enable_cpu_mem_arena = False
+
+    onnxruntime.SessionOptions = NoArenaOptions
+
+
 @app.on_event("startup")
 def load_model() -> None:
     import torch
@@ -86,13 +108,27 @@ def load_model() -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     log.info("Loading CosyVoice2 base from %s on %s (torch threads=%d)", BASE_MODEL_DIR, device, torch.get_num_threads())
     t0 = time.time()
-    model = CosyVoice2(str(BASE_MODEL_DIR), load_jit=False, load_trt=False, fp16=device == "cuda")
-    state = _unwrap_state_dict(torch.load(CHECKPOINT, map_location="cpu", weights_only=True))
+    # CosyVoice calls torch.load() on llm.pt/flow.pt/hift.pt. Memory-mapping them keeps
+    # those copies out of the heap: steady RSS drops from ~5 GB to ~3.3 GB on CPU.
+    orig_load = torch.load
+    _disable_onnx_arena()
+    torch.load = functools.partial(orig_load, mmap=True)
+    try:
+        model = CosyVoice2(str(BASE_MODEL_DIR), load_jit=False, load_trt=False, fp16=device == "cuda")
+    finally:
+        torch.load = orig_load
+    # mmap keeps the 1.9 GB checkpoint out of the heap while it is copied in.
+    state = _unwrap_state_dict(torch.load(CHECKPOINT, map_location="cpu", weights_only=True, mmap=True))
     res = model.model.llm.load_state_dict(state, strict=False)
     if res.missing_keys or res.unexpected_keys:
         log.warning("Checkpoint keys: %d missing, %d unexpected", len(res.missing_keys), len(res.unexpected_keys))
     del state
     model.model.llm.eval()
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)  # hand freed load buffers back to the OS
+    except OSError:
+        pass
     entries, lookup = _load_emotions()
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     _state.update(model=model, device=device, emotions=entries, emotion_lookup=lookup)

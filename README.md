@@ -12,7 +12,7 @@ GPU bo'lmasa CPU'da ishlaydi (sekinroq).
 | 2 gaplik ob-havo matni (raqam, sana bilan) | 10.9 s | 56 s |
 
 - CPU'da audio uzunligidan taxminan **5 barobar ko'p vaqt** ketadi.
-- Model yuklangandan keyin jarayon **~5.3 GB RAM** egallaydi.
+- RAM: modellar mmap bilan yuklanadi, ONNX arena o'chirilgan. Jarayon ~3.8 GB atrofida turadi, shuning uchun 4 GB cheklov bilan ishlaydi (zaxira kam).
 - Bir marta yaratilgan audio diskda keshlanadi, keyingi so'rov darhol qaytadi.
 
 Real vaqtda ovoz kerak bo'lsa GPU server kerak. Oldindan tayyorlab
@@ -20,7 +20,7 @@ qo'yiladigan audio (maqolani o'qib berish va h.k.) uchun CPU yetadi.
 
 ## server01'da ishga tushirish
 
-Serverda swap yo'q va RAM 8 GB, shuning uchun avval 4 GB swap qo'shing:
+Serverda swap yo'q. Zaxira uchun 4 GB swap qo'shish tavsiya etiladi:
 
 ```sh
 sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile

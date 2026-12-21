@@ -15,4 +15,4 @@ services:
       - ./data/models:/models
       - ./data/cache:/cache
       - ./voices:/voices:ro
-    mem_limit: 6g
+    mem_limit: 4g

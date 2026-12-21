@@ -8,6 +8,8 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="${DATA_DIR:-/data}"
 export COSYVOICE_DIR="$DATA/CosyVoice" MODELS_DIR="$DATA/models" CACHE_DIR="$DATA/cache"
 export VOICES_DIR="${VOICES_DIR:-$DATA/voices}" HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
+# Fewer glibc malloc arenas: less fragmentation, helps fit in a 4 GB limit.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 COSYVOICE_COMMIT=074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
 mkdir -p "$DATA" "$CACHE_DIR" "$VOICES_DIR"
 rm -rf /root/.cache/pip  # left over from earlier pip-based runs
