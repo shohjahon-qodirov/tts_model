@@ -1,0 +1,85 @@
+# Navoiy TTS API (refo.uz uchun)
+
+[aisha-org/navoiy-tts](https://huggingface.co/aisha-org/navoiy-tts) modelini
+(CosyVoice2-0.5B asosidagi o'zbekcha TTS) HTTP API sifatida ishga tushiradi.
+GPU bo'lmasa CPU'da ishlaydi (sekinroq).
+
+## CPU'da o'lchangan natija (4 vCPU, 2026-12-21)
+
+| Matn | Audio | Sintez vaqti |
+| --- | ---: | ---: |
+| "Assalomu alaykum! Refo.uz saytiga xush kelibsiz." | 3.6 s | 21 s |
+| 2 gaplik ob-havo matni (raqam, sana bilan) | 10.9 s | 56 s |
+
+- CPU'da audio uzunligidan taxminan **5 barobar ko'p vaqt** ketadi.
+- Model yuklangandan keyin jarayon **~5.3 GB RAM** egallaydi.
+- Bir marta yaratilgan audio diskda keshlanadi, keyingi so'rov darhol qaytadi.
+
+Real vaqtda ovoz kerak bo'lsa GPU server kerak. Oldindan tayyorlab
+qo'yiladigan audio (maqolani o'qib berish va h.k.) uchun CPU yetadi.
+
+## server01'da ishga tushirish
+
+Serverda swap yo'q va RAM 8 GB, shuning uchun avval 4 GB swap qo'shing:
+
+```sh
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+So'ng:
+
+```sh
+git clone https://github.com/shohjahon-qodirov/tts_model.git /opt/navoiy-tts
+cd /opt/navoiy-tts
+echo "API_KEY=$(openssl rand -hex 24)" > .env   # refo.uz backend shu kalitni yuboradi
+docker compose up -d --build
+docker compose logs -f   # birinchi ishga tushishda ~5.7 GB model yuklanadi
+```
+
+API faqat serverning o'zida ochiq: `http://127.0.0.1:8100`. Tashqariga
+chiqarish uchun panelda proxy sayt yarating (masalan `tts.refo.uz` →
+`http://127.0.0.1:8100`).
+
+## API
+
+```sh
+curl -X POST http://127.0.0.1:8100/tts \
+  -H "content-type: application/json" -H "x-api-key: $API_KEY" \
+  -d '{"text": "Assalomu alaykum!", "emotion": "warm", "speed": 1.0}' \
+  -o out.wav
+```
+
+| Endpoint | Tavsif |
+| --- | --- |
+| `POST /tts` | `text`, `emotion` (standart `calm`), `voice` (standart `default`), `speed` (0.5–2). 24 kHz WAV qaytaradi. |
+| `GET /emotions` | Uslublar: calm, happy, sad, angry, nervous, surprised, whispers, warm, tired, sarcastic |
+| `GET /voices` | Mavjud ovozlar |
+| `GET /health` | Model tayyorligi |
+
+Javob sarlavhalari: `X-Cache` (hit/miss), `X-Audio-Seconds`, `X-Synth-Seconds`.
+
+## Ovoz (reference audio)
+
+Model ovozni qisqa namunadan oladi. Standart ovoz modelning o'z demo
+yozuvi (`demo/calm_intro.wav`). O'z ovozingizni qo'shish uchun `voices/`
+papkasiga toza, qisqa (5–15 s) WAV qo'ying, masalan `voices/refo.wav`, va
+`"voice": "refo"` deb yuboring. Faqat ovoz egasi rozilik bergan yozuvdan
+foydalaning (modelning litsenziya shartlari).
+
+## Sozlamalar (`.env`)
+
+| O'zgaruvchi | Standart | Tavsif |
+| --- | --- | --- |
+| `API_KEY` | bo'sh | Bo'lsa, `x-api-key` sarlavhasi talab qilinadi |
+| `TORCH_THREADS` | 4 | CPU oqimlari soni |
+| `MAX_CHARS` | 2000 | Bitta so'rovdagi matn chegarasi |
+
+## Tuzilishi
+
+- `Dockerfile`: CosyVoice (commit `074ca6dc`, Navoiy qo'llanmasidagi) + CPU PyTorch
+- `scripts/download_models.py`: base model va Navoiy checkpoint'ini yuklaydi (faqat kerakli fayllar)
+- `server/app.py`: FastAPI server, Navoiy LLM vaznlarini CosyVoice2'ga yuklaydi
+
+Litsenziya: model va CosyVoice Apache-2.0.

@@ -1,0 +1,18 @@
+services:
+  navoiy-tts:
+    build: .
+    image: navoiy-tts:cpu
+    container_name: navoiy-tts
+    restart: unless-stopped
+    # Only reachable from the server itself; nginx proxies to it.
+    ports:
+      - "127.0.0.1:8100:8000"
+    environment:
+      API_KEY: ${API_KEY:-}
+      TORCH_THREADS: ${TORCH_THREADS:-4}
+      MAX_CHARS: ${MAX_CHARS:-2000}
+    volumes:
+      - ./data/models:/models
+      - ./data/cache:/cache
+      - ./voices:/voices:ro
+    mem_limit: 6g
