@@ -472,3 +472,13 @@ code.big { font-size: 0.95rem; background: var(--accent-50); color: var(--accent
 .cpu-box span { display: grid; }
 .cpu-box strong { color: var(--ink); font-size: 0.88rem; }
 .cpu-box small { font-size: 0.78rem; }
+
+/* ---------- model picker ---------- */
+.model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.6rem; }
+.model-card { display: grid; gap: 0.3rem; text-align: left; padding: 0.8rem 0.9rem; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.model-card:hover:not(:disabled) { border-color: var(--line-strong); }
+.model-card:disabled { opacity: 0.6; cursor: not-allowed; }
+.model-card.on { border-color: var(--accent); background: var(--accent-50); box-shadow: 0 0 0 1px var(--accent) inset; }
+.model-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.model-head strong { font-size: 0.95rem; }
+.model-card small { font-size: 0.78rem; color: var(--muted); line-height: 1.4; }

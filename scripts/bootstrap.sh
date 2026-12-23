@@ -11,6 +11,8 @@ export VOICES_DIR="${VOICES_DIR:-$DATA/voices}" HF_HUB_DISABLE_TELEMETRY=1 PYTHO
 # Fewer glibc malloc arenas: less fragmentation, helps fit in a 4 GB limit.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export TOKENS_FILE="${TOKENS_FILE:-$DATA/tokens.json}"
+export CB_PYTHON="$DATA/venv-cb/bin/python" CB_READY="$DATA/venv-cb/.ready"
+export CB_BASE_DIR="$DATA/models/chatterbox-base" CB_UZ_DIR="$DATA/models/uz-chatterbox"
 COSYVOICE_COMMIT=074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
 mkdir -p "$DATA" "$CACHE_DIR" "$VOICES_DIR"
 rm -rf /root/.cache/pip  # left over from earlier pip-based runs
@@ -61,6 +63,9 @@ if [ -z "$PANEL_PASSWORD" ]; then
         echo "[bootstrap] panel login created: ${PANEL_USER:-admin} / $(cat "$PANEL_PASSWORD_FILE")"
     fi
 fi
+
+# The second model installs in the background; the panel shows it as "installing" until done.
+(DATA_DIR="$DATA" sh "$SRC/scripts/setup_chatterbox.sh" 2>&1 | tee "$DATA/chatterbox-setup.log") &
 
 echo "[bootstrap] starting API"
 kill "$PLACEHOLDER_PID" 2>/dev/null || true

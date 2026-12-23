@@ -16,7 +16,7 @@ const TTS_EXAMPLES: Record<Lang, string> = {
   curl: `curl -X POST ${BASE}/tts \\
   -H "Authorization: Bearer $NAVOIY_TOKEN" \\
   -H "Content-Type: application/json" \\
-  -d '{"text": "Assalomu alaykum!", "emotion": "mehribon", "voice": "erkak"}' \\
+  -d '{"text": "Assalomu alaykum!", "emotion": "mehribon", "voice": "behzod"}' \\
   -o salom.wav`,
   js: `const res = await fetch("${BASE}/tts", {
   method: "POST",
@@ -237,7 +237,12 @@ export default function Docs({ onOpenTokens }: { onOpenTokens: () => void }) {
                   <tr>
                     <td><code>voice</code></td>
                     <td>string</td>
-                    <td>Ovoz: <code>ayol</code> yoki <code>erkak</code>, yoki admin qo'shgan ovoz nomi (<code>GET /api/voices</code>). Standart: <code>ayol</code>.</td>
+                    <td>Ovoz kodi. Ayol: <code>dilnoza</code>, <code>malika</code>, <code>gulnora</code>. Erkak: <code>behzod</code>, <code>sardor</code>, <code>jasur</code>. Admin qo'shgan ovozlar ham (<code>GET /api/voices</code>). Standart: <code>dilnoza</code>. Eski <code>ayol</code>/<code>erkak</code> kodlari ham ishlaydi.</td>
+                  </tr>
+                  <tr>
+                    <td><code>model</code></td>
+                    <td>string</td>
+                    <td><code>navoiy</code> (standart, 10 ohang) yoki <code>chatterbox</code> (sekinroq; ohang faqat ifoda kuchini o'zgartiradi). Ro'yxat va holat: <code>GET /api/models</code>. Xotirada bir vaqtda bitta model turadi, boshqasiga o'tishda birinchi so'rov 2–3 daqiqa ko'proq kutadi.</td>
                   </tr>
                   <tr>
                     <td><code>speed</code></td>

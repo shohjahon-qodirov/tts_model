@@ -4,6 +4,8 @@ export type Voice = { name: string; label: string; gender: "female" | "male" | "
 
 export type Emotion = { name: string; tags: string };
 
+export type ModelInfo = { name: string; label: string; note: string; status: "active" | "loading" | "ready" | "installing"; emotions: boolean };
+
 export type Job = {
   id: string;
   status: "queued" | "running" | "done" | "error";
@@ -11,6 +13,7 @@ export type Job = {
   emotion: string;
   voice: string;
   speed: number;
+  model?: string;
   created: number;
   started: number | null;
   finished: number | null;
@@ -51,13 +54,14 @@ export const api = {
   login: (username: string, password: string) =>
     request<Me>("/api/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => request<{ ok: boolean }>("/api/logout", { method: "POST" }),
-  health: () => request<{ ok: boolean; device: string | null }>("/health"),
+  health: () => request<{ ok: boolean; device: string | null; active_model?: string | null }>("/health"),
   emotions: () => request<Emotion[]>("/api/emotions"),
   voices: () => request<Voice[]>("/api/voices"),
+  models: () => request<ModelInfo[]>("/api/models"),
   voiceSample: (name: string) => `/api/voices/${name}/sample`,
   jobs: () => request<Job[]>("/api/jobs"),
   job: (id: string) => request<Job>(`/api/jobs/${id}`),
-  createJob: (body: { text: string; emotion: string; voice: string; speed: number }) =>
+  createJob: (body: { text: string; emotion: string; voice: string; speed: number; model: string }) =>
     request<Job>("/api/jobs", { method: "POST", body: JSON.stringify(body) }),
   audioUrl: (id: string) => `/api/jobs/${id}/audio`,
 };
@@ -96,6 +100,7 @@ export type User = {
 };
 
 export type RequestLog = {
+  model?: string | null;
   id: number;
   ts: number;
   username: string | null;

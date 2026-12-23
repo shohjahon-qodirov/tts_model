@@ -1,0 +1,9 @@
+# Second model (Uzbek Chatterbox), installed into its own venv by scripts/setup_chatterbox.sh.
+--extra-index-url https://download.pytorch.org/whl/cpu
+setuptools<81
+torch==2.6.0+cpu
+torchaudio==2.6.0+cpu
+chatterbox-tts==0.1.2
+soundfile
+fastapi
+uvicorn==0.30.0

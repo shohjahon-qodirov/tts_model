@@ -85,6 +85,9 @@ def conn() -> sqlite3.Connection:
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("PRAGMA foreign_keys=ON")
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(requests)")}
+        if "model" not in cols:
+            c.execute("ALTER TABLE requests ADD COLUMN model TEXT")
         _conn = c
     return _conn
 

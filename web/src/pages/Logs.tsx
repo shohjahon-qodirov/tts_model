@@ -172,7 +172,10 @@ function RequestsLog({ isAdmin, onUnauthorized }: { isAdmin: boolean; onUnauthor
                   </td>
                   <td className="nowrap">
                     {EMOTIONS[r.emotion ?? ""]?.emoji} {EMOTIONS[r.emotion ?? ""]?.label ?? r.emotion}
-                    <div className="muted tiny">{r.voice}</div>
+                    <div className="muted tiny">
+                      {r.voice}
+                      {r.model === "chatterbox" ? " · Chatterbox" : ""}
+                    </div>
                   </td>
                   <td className="num">{r.audio_seconds ? `${r.audio_seconds.toFixed(1)} s` : "—"}</td>
                   <td className="num">{r.cached ? <span className="chip-sm cache">kesh</span> : r.synth_seconds ? `${r.synth_seconds.toFixed(0)} s` : "—"}</td>

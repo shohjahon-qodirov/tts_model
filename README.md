@@ -62,8 +62,11 @@ Javob sarlavhalari: `X-Cache` (hit/miss), `X-Audio-Seconds`, `X-Synth-Seconds`.
 
 ## Ovozlar (reference audio)
 
-Model ovozni qisqa namunadan nusxalaydi. O'rnatilgan ovozlar: `ayol`
-(standart, `default` ham shu) va `erkak` (CosyVoice namuna yozuvlari).
+Model ovozni qisqa namunadan nusxalaydi. O'rnatilgan ovozlar: ayol `dilnoza`
+(standart), `malika`, `gulnora`; erkak `behzod`, `sardor`, `jasur`. Dilnoza va
+Behzod CosyVoice namuna yozuvlari (Apache-2.0), qolganlari ulardan balandlikni
+o'zgartirib yasalgan sun'iy ovozlar (`scripts/make_builtin_voices.py`). Eski
+`ayol`/`erkak`/`default` kodlari ham ishlaydi.
 Administrator panelning "Ovozlar" sahifasida yangi ovoz yuklaydi (3–30 s,
 bitta odam, shovqinsiz); fayllar `VOICES_DIR` (`/data/voices`) ga yoziladi.
 So'rovda `"voice": "<kod>"` yuboriladi. Faqat ovoz egasi rozilik bergan
@@ -109,6 +112,19 @@ davom etishi mumkin.
 
 Panel kodini o'zgartirish: `cd web && npm install && npm run build`
 (natija `server/static` ga yoziladi, uni commit qiling).
+
+## Modellar
+
+- `navoiy` (standart): aisha-org/navoiy-tts, 10 ohang.
+- `chatterbox`: Abduqayum/uzbek-tts-natural-speech-chatterbox (MIT), o'zbek
+  audiokitob ovozida o'qitilgan Chatterbox. torch 2.6 kerak, shuning uchun
+  alohida venv (`/data/venv-cb`) va alohida jarayonda ishlaydi
+  (`server/engines/chatterbox_worker.py`). Birinchi ishga tushishda fonda
+  o'rnatiladi (`scripts/setup_chatterbox.sh`, log `/data/chatterbox-setup.log`).
+
+Xotirada bir vaqtda bitta model turadi (8 GB limit). Boshqa model so'ralganda
+joriysi bo'shatiladi va kerakligi yuklanadi, bu birinchi so'rovga 2–3 daqiqa
+qo'shadi. So'rovda `"model": "chatterbox"`; ro'yxat `GET /api/models`.
 
 ## Rollar, loglar, statistika
 

@@ -36,7 +36,7 @@ NAVOIY_DIR = Path(os.environ.get("NAVOIY_DIR", MODELS_DIR / "navoiy-tts"))
 CHECKPOINT = Path(os.environ.get("CHECKPOINT", NAVOIY_DIR / "emotion_600h_joint.pt"))
 EMOTIONS_FILE = Path(os.environ.get("EMOTIONS_FILE", NAVOIY_DIR / "emotions_40h.json"))
 VOICES_DIR = Path(os.environ.get("VOICES_DIR", "/voices"))
-DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "ayol")
+DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "dilnoza")
 CACHE_DIR = Path(os.environ.get("CACHE_DIR", "/cache"))
 MAX_CHARS = int(os.environ.get("MAX_CHARS", "2000"))
 SEED = int(os.environ.get("SEED", "1986"))
@@ -98,13 +98,26 @@ def _disable_onnx_arena() -> None:
 
 
 @app.on_event("startup")
-def load_model() -> None:
+def startup() -> None:
     auth.init()
     db.import_legacy_tokens(Path(os.environ.get("TOKENS_FILE", db.DB_FILE.parent / "tokens.json")))
+    _apply_settings()
+    entries, lookup = _load_emotions()
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _state.update(emotions=entries, emotion_lookup=lookup)
+    with _lock:
+        _load_navoiy()
+    if os.environ.get("WARMUP", "1") == "1":
+        _warmup()
+
+
+def _load_navoiy() -> None:
+    """Load Navoiy (CosyVoice2 + Navoiy LLM) in this process. Caller holds _lock."""
     import torch
     from cosyvoice.cli.cosyvoice import CosyVoice2
 
-    _apply_settings()
+    _stop_chatterbox()
+    _state["active"] = "loading:navoiy"
     device = "cuda" if torch.cuda.is_available() else "cpu"
     log.info("Loading CosyVoice2 base from %s on %s (torch threads=%d)", BASE_MODEL_DIR, device, torch.get_num_threads())
     t0 = time.time()
@@ -130,12 +143,112 @@ def load_model() -> None:
         ctypes.CDLL("libc.so.6").malloc_trim(0)  # hand freed load buffers back to the OS
     except OSError:
         pass
-    entries, lookup = _load_emotions()
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    _state.update(model=model, device=device, emotions=entries, emotion_lookup=lookup)
+    _state.update(model=model, device=device, active="navoiy")
     log.info("Model ready in %.1fs", time.time() - t0)
-    if os.environ.get("WARMUP", "1") == "1":
-        _warmup()
+
+
+import atexit
+
+atexit.register(lambda: _stop_chatterbox())
+
+
+def _unload_navoiy() -> None:
+    if _state.pop("model", None) is None:
+        return
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except OSError:
+        pass
+    log.info("Navoiy unloaded")
+
+
+# --------------------------------------------------------------------------
+# Second model: Uzbek Chatterbox, in its own venv and process (it needs torch
+# 2.6, CosyVoice is pinned to 2.3). Only one model is kept in memory at a time:
+# switching unloads the other one, so the container stays within its RAM limit.
+# --------------------------------------------------------------------------
+
+CB_PYTHON = Path(os.environ.get("CB_PYTHON", "/data/venv-cb/bin/python"))
+CB_READY = Path(os.environ.get("CB_READY", "/data/venv-cb/.ready"))
+CB_PORT = int(os.environ.get("CB_PORT", "8101"))
+MODELS = {
+    "navoiy": {"label": "Navoiy", "note": "10 ohang, tezroq. aisha-org/navoiy-tts (Apache-2.0)"},
+    "chatterbox": {"label": "Chatterbox", "note": "O'zbek audiokitob ovozida o'qitilgan, sekinroq. Uzbek Chatterbox (MIT)"},
+}
+# Chatterbox has no emotion styles, only an expressiveness knob.
+CB_EXAGGERATION = {"xursand": 0.7, "jahldor": 0.8, "hayratda": 0.75, "g'amgin": 0.35, "charchagan": 0.3,
+                   "pichirlab": 0.3, "qo'rqqan": 0.6, "kinoyali": 0.6, "mehribon": 0.45, "xotirjam": 0.45}
+_cb_proc = None
+
+
+def _chatterbox_installed() -> bool:
+    return CB_READY.exists() and CB_PYTHON.exists()
+
+
+def _cb_call(path: str, body: dict | None = None, timeout: float = 5):
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"http://127.0.0.1:{CB_PORT}{path}", data=data,
+                                 headers={"content-type": "application/json"} if data else {})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _start_chatterbox() -> None:
+    """Start the Chatterbox worker and wait until its model is loaded. Caller holds _lock."""
+    global _cb_proc
+    import subprocess
+
+    if _cb_proc is not None and _cb_proc.poll() is None:
+        return
+    _unload_navoiy()
+    _state["active"] = "loading:chatterbox"
+    env = dict(os.environ, TORCH_THREADS=str(_settings()["threads"]))
+    _cb_proc = subprocess.Popen(
+        [str(CB_PYTHON), "-m", "uvicorn", "server.engines.chatterbox_worker:app", "--host", "127.0.0.1",
+         "--port", str(CB_PORT), "--log-level", "warning"],
+        cwd=str(Path(__file__).resolve().parent.parent), env=env,
+    )
+    t0 = time.time()
+    while time.time() - t0 < 600:
+        if _cb_proc.poll() is not None:
+            _cb_proc = None
+            _state["active"] = None
+            raise RuntimeError("Chatterbox worker exited while loading")
+        try:
+            if json.loads(_cb_call("/health").read()).get("ok"):
+                _state["active"] = "chatterbox"
+                log.info("Chatterbox ready in %.1fs", time.time() - t0)
+                return
+        except OSError:
+            pass
+        time.sleep(2)
+    _stop_chatterbox()
+    raise RuntimeError("Chatterbox did not load in 10 minutes")
+
+
+def _stop_chatterbox() -> None:
+    global _cb_proc
+    if _cb_proc is None:
+        return
+    _cb_proc.terminate()
+    try:
+        _cb_proc.wait(timeout=30)
+    except Exception:  # noqa: BLE001
+        _cb_proc.kill()
+    _cb_proc = None
+    log.info("Chatterbox stopped")
+
+
+def _ensure(model: str) -> None:
+    """Make `model` the loaded one. Caller holds _lock."""
+    if model == "chatterbox":
+        if not _chatterbox_installed():
+            raise RuntimeError("Chatterbox modeli hali o'rnatilmoqda, birozdan keyin urinib ko'ring")
+        _start_chatterbox()
+    elif "model" not in _state:
+        _load_navoiy()
 
 
 # --------------------------------------------------------------------------
@@ -283,11 +396,14 @@ class TTSRequest(BaseModel):
     emotion: str = "calm"
     voice: str = DEFAULT_VOICE
     speed: float = Field(1.0, ge=0.5, le=2.0)
+    model: str = Field("navoiy", pattern="^(navoiy|chatterbox)$")
 
 
 def _validate(req: TTSRequest) -> tuple[dict, Path]:
-    if "model" not in _state:
+    if "emotion_lookup" not in _state:
         raise HTTPException(status_code=503, detail="model is loading")
+    if req.model == "chatterbox" and not _chatterbox_installed():
+        raise HTTPException(status_code=503, detail="Chatterbox modeli hali o'rnatilmoqda")
     if len(req.text) > MAX_CHARS:
         raise HTTPException(status_code=413, detail=f"text longer than {MAX_CHARS} characters")
     emotion = _state["emotion_lookup"].get(req.emotion.lower().strip("[]"))
@@ -301,7 +417,8 @@ def _validate(req: TTSRequest) -> tuple[dict, Path]:
 
 def _cache_path(req: TTSRequest, emotion: dict, voice: Path) -> Path:
     key = hashlib.sha256(
-        json.dumps([req.text, emotion["uz"], req.voice, voice.stat().st_mtime, req.speed, SEED, _state.get("flow_steps", 10)]).encode()
+        json.dumps([req.text, emotion["uz"], req.voice, voice.stat().st_mtime, req.speed, SEED]
+                   + ([_state.get("flow_steps", 10)] if req.model == "navoiy" else ["chatterbox"])).encode()
     ).hexdigest()
     return CACHE_DIR / f"{key}.wav"
 
@@ -313,8 +430,11 @@ def _synthesize(req: TTSRequest, emotion: dict, voice: Path, out: Path) -> tuple
     from uztts.normalize import normalize
 
     text = normalize(req.text, mode="infer")
+    if req.model == "chatterbox":
+        return _synthesize_chatterbox(req, text, emotion, voice, out)
     instruction = emotion["instruct"].strip() + "<|endofprompt|>"
     with _lock:
+        _ensure("navoiy")
         torch.manual_seed(SEED)
         t0 = time.time()
         chunks = []
@@ -335,13 +455,39 @@ def _synthesize(req: TTSRequest, emotion: dict, voice: Path, out: Path) -> tuple
     return duration, elapsed
 
 
+def _synthesize_chatterbox(req: TTSRequest, text: str, emotion: dict, voice: Path, out: Path) -> tuple[float, float]:
+    with _lock:
+        _ensure("chatterbox")
+        t0 = time.time()
+        resp = _cb_call("/synth", {"text": text, "voice_path": str(voice), "seed": SEED,
+                                   "exaggeration": CB_EXAGGERATION.get(emotion["uz"], 0.5),
+                                   "threads": _settings()["threads"]}, timeout=3600)
+        wav = resp.read()
+        elapsed = time.time() - t0
+    if req.speed != 1.0:
+        import librosa
+        import soundfile
+
+        y, sr = soundfile.read(io.BytesIO(wav), dtype="float32")
+        y = librosa.effects.time_stretch(y, rate=req.speed)
+        buf = io.BytesIO()
+        soundfile.write(buf, y, sr, format="WAV", subtype="PCM_16")
+        wav = buf.getvalue()
+    tmp = out.with_suffix(".tmp")
+    tmp.write_bytes(wav)
+    tmp.replace(out)
+    duration = _wav_seconds(out) or 0.0
+    log.info("tts[chatterbox] chars=%d audio=%.2fs took=%.2fs", len(req.text), duration, elapsed)
+    return duration, elapsed
+
+
 def _log(p: auth.Principal, request: Request, req: TTSRequest, emotion: str, *, cached: bool, status: str,
          error: str | None = None, audio: float | None = None, synth: float | None = None) -> None:
     db.ex(
         "INSERT INTO requests (ts, user_id, username, source, token_name, ip, chars, text, emotion, voice, speed, "
-        "cached, status, error, audio_seconds, synth_seconds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "cached, status, error, audio_seconds, synth_seconds, model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (time.time(), p.id, p.username, "panel" if p.via == "session" else "api", p.token_name, auth.client_ip(request),
-         len(req.text), req.text[:500], emotion, req.voice, req.speed, int(cached), status, error, audio, synth),
+         len(req.text), req.text[:500], emotion, req.voice, req.speed, int(cached), status, error, audio, synth, req.model),
     )
 
 
@@ -351,7 +497,21 @@ def _log(p: auth.Principal, request: Request, req: TTSRequest, emotion: str, *, 
 
 @app.get("/health")
 def health():
-    return {"ok": "model" in _state, "device": _state.get("device")}
+    return {"ok": "emotion_lookup" in _state and _state.get("active") is not None,
+            "device": _state.get("device"), "active_model": _state.get("active")}
+
+
+@app.get("/models")
+@app.get("/api/models")
+def models():
+    active = _state.get("active") or ""
+    out = []
+    for name, m in MODELS.items():
+        ready = name == "navoiy" or _chatterbox_installed()
+        status = "active" if active == name else "loading" if active == f"loading:{name}" else "ready" if ready else "installing"
+        out.append({"name": name, "label": m["label"], "note": m["note"], "status": status,
+                    "emotions": name == "navoiy"})
+    return out
 
 
 @app.get("/emotions")
@@ -406,7 +566,7 @@ def _job_public(job: dict) -> dict:
         queued.sort(key=lambda j: j["created"])
         pos = next((i for i, j in enumerate(queued) if j["id"] == job["id"]), None)
     return {k: job[k] for k in ("id", "status", "text", "emotion", "voice", "speed", "created",
-                                "started", "finished", "audio_seconds", "synth_seconds", "error", "cached")} | {"queue_position": pos}
+                                "started", "finished", "audio_seconds", "synth_seconds", "error", "cached", "model")} | {"queue_position": pos}
 
 
 def _job_worker() -> None:
@@ -439,7 +599,7 @@ def create_job(req: TTSRequest, request: Request, p: auth.Principal = Depends(au
     path = _cache_path(req, emotion, voice)
     job = {
         "id": secrets.token_urlsafe(9), "req": req, "path": path, "text": req.text, "emotion": emotion["uz"],
-        "voice": req.voice, "speed": req.speed, "created": time.time(), "started": None, "finished": None,
+        "voice": req.voice, "speed": req.speed, "model": req.model, "created": time.time(), "started": None, "finished": None,
         "audio_seconds": None, "synth_seconds": None, "error": None, "cached": path.exists(),
         "status": "done" if path.exists() else "queued", "owner": p.username, "principal": p,
         "request": _RequestInfo(request),

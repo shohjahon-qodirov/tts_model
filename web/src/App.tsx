@@ -34,6 +34,7 @@ export default function App() {
   const user = me?.user;
   const [route, setRoute] = useState<Route>(currentRoute());
   const [ready, setReady] = useState<boolean | null>(null);
+  const [activeModel, setActiveModel] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -45,7 +46,14 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    const check = () => api.health().then((h) => setReady(h.ok)).catch(() => setReady(false));
+    const check = () =>
+      api
+        .health()
+        .then((h) => {
+          setReady(h.ok);
+          setActiveModel(h.active_model ?? null);
+        })
+        .catch(() => setReady(false));
     check();
     const t = window.setInterval(check, 15000);
     return () => window.clearInterval(t);
@@ -113,7 +121,11 @@ export default function App() {
             <span className="pulse" />
             <div>
               <strong>{ready ? "Model tayyor" : ready === false ? "Model yuklanmoqda" : "Tekshirilmoqda"}</strong>
-              <small>Navoiy modeli · CPU</small>
+              <small>
+                {activeModel?.startsWith("loading:")
+                  ? "Model almashmoqda…"
+                  : `${activeModel === "chatterbox" ? "Chatterbox" : "Navoiy"} modeli · CPU`}
+              </small>
             </div>
           </div>
           <div className="user-row">

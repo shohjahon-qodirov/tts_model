@@ -26,13 +26,20 @@ from server.auth import Principal, client_ip, require_admin, require_user
 COSYVOICE_DIR = Path(os.environ.get("COSYVOICE_DIR", "/opt/CosyVoice"))
 VOICES_DIR = Path(os.environ.get("VOICES_DIR", "/voices"))
 META_FILE = VOICES_DIR / "voices.json"
-DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "ayol")
-ALIASES = {"default": "ayol"}
+BUILTIN_DIR = Path(__file__).resolve().parent / "voices_builtin"
+DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "dilnoza")
+# Old codes keep working for API clients written before the voices had names.
+ALIASES = {"default": "dilnoza", "ayol": "dilnoza", "erkak": "behzod"}
 _lock = threading.Lock()
 
 BUILTIN = {
-    "ayol": {"label": "Ayol ovozi", "gender": "female", "path": COSYVOICE_DIR / "asset" / "zero_shot_prompt.wav"},
-    "erkak": {"label": "Erkak ovozi", "gender": "male", "path": COSYVOICE_DIR / "asset" / "cross_lingual_prompt.wav"},
+    "dilnoza": {"label": "Dilnoza", "gender": "female", "path": COSYVOICE_DIR / "asset" / "zero_shot_prompt.wav"},
+    "behzod": {"label": "Behzod", "gender": "male", "path": COSYVOICE_DIR / "asset" / "cross_lingual_prompt.wav"},
+    # Synthetic voices made from the two above (scripts/make_builtin_voices.py).
+    "malika": {"label": "Malika", "gender": "female", "path": BUILTIN_DIR / "malika.wav"},
+    "gulnora": {"label": "Gulnora", "gender": "female", "path": BUILTIN_DIR / "gulnora.wav"},
+    "sardor": {"label": "Sardor", "gender": "male", "path": BUILTIN_DIR / "sardor.wav"},
+    "jasur": {"label": "Jasur", "gender": "male", "path": BUILTIN_DIR / "jasur.wav"},
 }
 
 

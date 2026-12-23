@@ -41,7 +41,7 @@ export default function Login({ onLogin }: { onLogin: (u: Me) => void }) {
             <br />
             jonli ovozga aylantiring.
           </h2>
-          <p>10 xil ohang, ayol va erkak ovozlari, refo.uz uchun tayyor API.</p>
+          <p>10 xil ohang, Dilnoza va Behzod ovozlari, refo.uz uchun tayyor API.</p>
           <div className="bars">
             {Array.from({ length: 36 }).map((_, i) => (
               <i key={i} style={{ height: `${18 + Math.abs(Math.sin(i * 0.7)) * 70}%`, animationDelay: `${i * 0.05}s` }} />

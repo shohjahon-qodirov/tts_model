@@ -1,5 +1,5 @@
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useState } from "react";
-import { api, ApiError, Emotion, Job, Voice } from "../api";
+import { api, ApiError, ModelInfo, Emotion, Job, Voice } from "../api";
 import { Icon, PageHeader, PlayButton, timeAgo } from "../ui";
 
 export const EMOTIONS: Record<string, { label: string; emoji: string }> = {
@@ -22,15 +22,25 @@ const SAMPLES = [
   "Bugun 21-dekabr. Toshkentda havo harorati 5 daraja issiq bo'ladi.",
 ];
 const MAX = 2000;
-const RTF = 5; // server01 CPU (8 cores, fast mode): seconds of work per second of audio
+// server01 CPU (8 cores): seconds of work per second of audio, per model
+const RTF: Record<string, number> = { navoiy: 6, chatterbox: 14 };
 const CHARS_PER_SEC = 14;
+
+const MODEL_STATUS: Record<ModelInfo["status"], string> = {
+  active: "Tayyor",
+  loading: "Yuklanmoqda",
+  ready: "Xotirada emas",
+  installing: "O'rnatilmoqda",
+};
 
 export default function Studio({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [emotions, setEmotions] = useState<Emotion[]>([]);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [text, setText] = useState(SAMPLES[0]);
   const [emotion, setEmotion] = useState("xotirjam");
-  const [voice, setVoice] = useState("ayol");
+  const [voice, setVoice] = useState("dilnoza");
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [model, setModel] = useState("navoiy");
   const [speed, setSpeed] = useState(1);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -48,13 +58,17 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
   useEffect(() => {
     api.emotions().then(setEmotions).catch(fail);
     api.voices().then(setVoices).catch(fail);
+    api.models().then(setModels).catch(fail);
     api.jobs().then(setJobs).catch(fail);
   }, [fail]);
 
   const active = jobs.some((j) => j.status === "queued" || j.status === "running");
   useEffect(() => {
     if (!active) return;
-    const poll = window.setInterval(() => api.jobs().then(setJobs).catch(fail), 1500);
+    const poll = window.setInterval(() => {
+      api.jobs().then(setJobs).catch(fail);
+      api.models().then(setModels).catch(fail);
+    }, 1500);
     const tick = window.setInterval(() => setNow(Date.now() / 1000), 500);
     return () => {
       window.clearInterval(poll);
@@ -63,7 +77,9 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
   }, [active, fail]);
 
   const chars = text.trim().length;
-  const estimate = Math.max(3, Math.round((chars / CHARS_PER_SEC / speed) * RTF));
+  const modelInfo = models.find((m) => m.name === model);
+  const switching = modelInfo != null && modelInfo.status !== "active";
+  const estimate = Math.max(3, Math.round((chars / CHARS_PER_SEC / speed) * (RTF[model] ?? 6)) + (switching ? 150 : 0));
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -71,7 +87,7 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
     setError("");
     setSubmitting(true);
     try {
-      const job = await api.createJob({ text: text.trim(), emotion, voice, speed });
+      const job = await api.createJob({ text: text.trim(), emotion, voice, speed, model });
       setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
       setSelected(job.id);
     } catch (err) {
@@ -121,8 +137,37 @@ export default function Studio({ onUnauthorized }: { onUnauthorized: () => void 
             </div>
           </div>
 
+          {models.length > 1 && (
+            <fieldset className="section">
+              <legend>Model</legend>
+              <div className="model-grid">
+                {models.map((m) => (
+                  <button
+                    type="button"
+                    key={m.name}
+                    className={`model-card ${model === m.name ? "on" : ""}`}
+                    onClick={() => m.status !== "installing" && setModel(m.name)}
+                    disabled={m.status === "installing"}
+                    aria-pressed={model === m.name}
+                  >
+                    <span className="model-head">
+                      <strong>{m.label}</strong>
+                      <span className={`chip-sm ${m.status === "active" ? "api" : m.status === "installing" ? "warn" : ""}`}>
+                        {MODEL_STATUS[m.status]}
+                      </span>
+                    </span>
+                    <small>{m.note}</small>
+                  </button>
+                ))}
+              </div>
+              {switching && modelInfo?.status !== "installing" && (
+                <p className="muted tiny">Bu model hozir xotirada emas: birinchi so'rovda u yuklanadi (2–3 daqiqa ko'proq).</p>
+              )}
+            </fieldset>
+          )}
+
           <fieldset className="section">
-            <legend>Ohang</legend>
+            <legend>Ohang{modelInfo && !modelInfo.emotions ? " (Chatterbox'da faqat ifoda kuchi sifatida)" : ""}</legend>
             <div className="emotion-grid">
               {emotions.map((em) => {
                 const meta = EMOTIONS[em.name];
@@ -274,14 +319,15 @@ function JobView({ job, now }: { job: Job; now: number }) {
     <div className="done">
       <audio key={job.id} controls autoPlay src={api.audioUrl(job.id)} />
       <div className="tags">
+        {job.model && <span className="tag accent">{job.model === "chatterbox" ? "Chatterbox" : "Navoiy"}</span>}
         <span className="tag">{EMOTIONS[job.emotion]?.emoji} {emotionLabel(job.emotion)}</span>
-        <span className="tag">{job.voice === "erkak" ? "♂" : job.voice === "ayol" || job.voice === "default" ? "♀" : "🎙"} {job.voice}</span>
+        <span className="tag">{["erkak", "behzod"].includes(job.voice) ? "♂" : ["ayol", "dilnoza", "default"].includes(job.voice) ? "♀" : "🎙"} {job.voice.charAt(0).toUpperCase() + job.voice.slice(1)}</span>
         {job.audio_seconds != null && <span className="tag">{job.audio_seconds.toFixed(1)} s ovoz</span>}
         {job.synth_seconds != null && <span className="tag">{job.synth_seconds.toFixed(0)} s da tayyor</span>}
         {job.cached && <span className="tag accent">Keshdan</span>}
       </div>
       <blockquote>{job.text}</blockquote>
-      <a className="btn secondary" href={api.audioUrl(job.id)} download={`navoiy-${job.id}.wav`}>
+      <a className="btn secondary" href={api.audioUrl(job.id)} download={`refo-${job.id}.wav`}>
         <Icon name="download" />
         WAV yuklab olish
       </a>
