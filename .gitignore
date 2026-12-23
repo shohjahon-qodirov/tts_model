@@ -4,3 +4,4 @@ __pycache__/
 *.wav
 !voices/.gitkeep
 web/node_modules/
+!server/voices_builtin/*.wav
