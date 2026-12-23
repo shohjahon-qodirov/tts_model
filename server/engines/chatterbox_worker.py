@@ -11,6 +11,9 @@ Run: CB_DIR=/data/models/cb python -m uvicorn server.engines.chatterbox_worker:a
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import io
 import logging
 import os
@@ -22,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -82,9 +85,14 @@ def startup() -> None:
     _load()
 
 
+SECRET = os.environ.get("CB_SECRET", "")
+VOICE_CACHE = Path(os.environ.get("CB_VOICE_CACHE", "/tmp/cb-voices"))
+
+
 class SynthRequest(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
-    voice_path: str
+    voice_path: str | None = None  # same machine
+    voice_b64: str | None = None  # separate container: the reference WAV itself
     seed: int = 1986
     exaggeration: float = Field(default=0.5, ge=0.25, le=2.0)
     cfg_weight: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -127,18 +135,38 @@ def _trim(wav: np.ndarray, sr: int) -> np.ndarray:
     return wav[start:end]
 
 
+def _check_secret(request: Request) -> None:
+    if SECRET and not hmac.compare_digest(request.headers.get("x-cb-secret", ""), SECRET):
+        raise HTTPException(403, "forbidden")
+
+
+def _voice_file(req: SynthRequest) -> str:
+    if req.voice_b64:
+        data = base64.b64decode(req.voice_b64)
+        VOICE_CACHE.mkdir(parents=True, exist_ok=True)
+        path = VOICE_CACHE / f"{hashlib.sha256(data).hexdigest()[:24]}.wav"
+        if not path.exists():
+            path.write_bytes(data)
+        return str(path)
+    if req.voice_path and Path(req.voice_path).exists():
+        return req.voice_path
+    raise HTTPException(400, "voice file not found")
+
+
 @app.get("/health")
-def health():
-    return {"ok": "engine" in _state}
+def health(request: Request):
+    # The engine name lets the API find this worker on the Docker network.
+    return {"ok": "engine" in _state, "engine": "chatterbox",
+            "auth": not SECRET or hmac.compare_digest(request.headers.get("x-cb-secret", ""), SECRET)}
 
 
 @app.post("/synth")
-def synth(req: SynthRequest):
+def synth(req: SynthRequest, request: Request):
+    _check_secret(request)
     engine = _state.get("engine")
     if engine is None:
         raise HTTPException(503, "loading")
-    if not Path(req.voice_path).exists():
-        raise HTTPException(400, "voice file not found")
+    voice_path = _voice_file(req)
     with _lock:
         if req.threads:
             torch.set_num_threads(req.threads)
@@ -146,7 +174,7 @@ def synth(req: SynthRequest):
         sr = engine.sr
         pieces: list[np.ndarray] = []
         gap = np.zeros(int(0.15 * sr), dtype=np.float32)
-        engine.prepare_conditionals(req.voice_path, exaggeration=req.exaggeration)
+        engine.prepare_conditionals(voice_path, exaggeration=req.exaggeration)
         for i, chunk in enumerate(_chunks(req.text)):
             torch.manual_seed(req.seed + i)
             with torch.inference_mode():

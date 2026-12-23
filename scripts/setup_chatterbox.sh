@@ -17,7 +17,7 @@ python3 -m uv --version >/dev/null 2>&1 || python3 -m pip install -q --no-cache-
 python3 -m uv venv -q -p python3 "$VENV"
 python3 -m uv pip install -q -p "$VENV/bin/python" --index-strategy unsafe-best-match -r "$SRC/requirements-cb.txt"
 echo "[chatterbox] downloading weights"
-"$DATA/venv/bin/python" - <<PY
+"$VENV/bin/python" - <<PY
 from huggingface_hub import hf_hub_download
 for repo, files, d in [
     ("ResembleAI/chatterbox", ["ve.safetensors", "s3gen.safetensors"], "$DATA/models/chatterbox-base"),

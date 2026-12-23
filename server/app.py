@@ -180,19 +180,77 @@ MODELS = {
 CB_EXAGGERATION = {"xursand": 0.7, "jahldor": 0.8, "hayratda": 0.75, "g'amgin": 0.35, "charchagan": 0.3,
                    "pichirlab": 0.3, "qo'rqqan": 0.6, "kinoyali": 0.6, "mehribon": 0.45, "xotirjam": 0.45}
 _cb_proc = None
+# CB_REMOTE=1: Chatterbox runs in its own container (always loaded); found on the
+# Docker bridge network by scanning for its /health, or given as CB_URL.
+CB_REMOTE = os.environ.get("CB_REMOTE") == "1"
+CB_SECRET = os.environ.get("CB_SECRET", "")
+_cb_url: str | None = os.environ.get("CB_URL") or None
+_cb_lock = threading.Lock()  # remote Chatterbox runs beside Navoiy, one request at a time
+
+
+def _cb_base() -> str | None:
+    return _cb_url if CB_REMOTE else f"http://127.0.0.1:{CB_PORT}"
+
+
+def _probe(url: str, timeout: float = 0.5) -> dict | None:
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(url + "/health", headers={"x-cb-secret": CB_SECRET})
+        data = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+        return data if data.get("engine") == "chatterbox" and data.get("auth") else None
+    except (OSError, ValueError):
+        return None
+
+
+_cb_miss = 0.0
+
+
+def _discover_remote() -> dict | None:
+    """Return the worker's health, finding it on the Docker network if needed."""
+    global _cb_url, _cb_miss
+    if _cb_url and (h := _probe(_cb_url, 2)):
+        return h
+    if os.environ.get("CB_URL") or time.time() - _cb_miss < 20:
+        return None
+    _cb_miss = time.time()
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("10.255.255.255", 1))  # no packet is sent; picks the outgoing interface
+            own = sock.getsockname()[0]
+    except OSError:
+        return None
+    prefix = own.rsplit(".", 1)[0]
+    urls = [f"http://{prefix}.{i}:8000" for i in range(1, 64) if f"{prefix}.{i}" != own]
+    with ThreadPoolExecutor(32) as pool:
+        for url, h in zip(urls, pool.map(_probe, urls)):
+            if h:
+                _cb_url, _cb_miss = url, 0.0
+                log.info("Chatterbox worker found at %s", url)
+                return h
+    return None
 
 
 def _chatterbox_installed() -> bool:
+    if CB_REMOTE:
+        return _discover_remote() is not None
     return CB_READY.exists() and CB_PYTHON.exists()
 
 
 def _cb_call(path: str, body: dict | None = None, timeout: float = 5):
     import urllib.request
 
+    base = _cb_base()
+    if base is None:
+        raise RuntimeError("Chatterbox konteyneri topilmadi")
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(f"http://127.0.0.1:{CB_PORT}{path}", data=data,
-                                 headers={"content-type": "application/json"} if data else {})
-    return urllib.request.urlopen(req, timeout=timeout)
+    headers = {"x-cb-secret": CB_SECRET}
+    if data:
+        headers["content-type"] = "application/json"
+    return urllib.request.urlopen(urllib.request.Request(base + path, data=data, headers=headers), timeout=timeout)
 
 
 def _start_chatterbox() -> None:
@@ -243,6 +301,11 @@ def _stop_chatterbox() -> None:
 
 def _ensure(model: str) -> None:
     """Make `model` the loaded one. Caller holds _lock."""
+    if model == "chatterbox" and CB_REMOTE:
+        h = _discover_remote()
+        if not h or not h.get("ok"):
+            raise RuntimeError("Chatterbox konteyneri hali tayyor emas, birozdan keyin urinib ko'ring")
+        return
     if model == "chatterbox":
         if not _chatterbox_installed():
             raise RuntimeError("Chatterbox modeli hali o'rnatilmoqda, birozdan keyin urinib ko'ring")
@@ -456,12 +519,17 @@ def _synthesize(req: TTSRequest, emotion: dict, voice: Path, out: Path) -> tuple
 
 
 def _synthesize_chatterbox(req: TTSRequest, text: str, emotion: dict, voice: Path, out: Path) -> tuple[float, float]:
-    with _lock:
+    import base64
+
+    body = {"text": text, "seed": SEED, "exaggeration": CB_EXAGGERATION.get(emotion["uz"], 0.5)}
+    if CB_REMOTE:
+        body["voice_b64"] = base64.b64encode(voice.read_bytes()).decode()
+    else:
+        body.update(voice_path=str(voice), threads=_settings()["threads"])
+    with _cb_lock if CB_REMOTE else _lock:
         _ensure("chatterbox")
         t0 = time.time()
-        resp = _cb_call("/synth", {"text": text, "voice_path": str(voice), "seed": SEED,
-                                   "exaggeration": CB_EXAGGERATION.get(emotion["uz"], 0.5),
-                                   "threads": _settings()["threads"]}, timeout=3600)
+        resp = _cb_call("/synth", body, timeout=3600)
         wav = resp.read()
         elapsed = time.time() - t0
     if req.speed != 1.0:
@@ -506,7 +574,12 @@ def health():
 def models():
     active = _state.get("active") or ""
     out = []
+    remote = _discover_remote() if CB_REMOTE else None
     for name, m in MODELS.items():
+        if CB_REMOTE and name == "chatterbox":
+            status = "active" if remote and remote.get("ok") else "loading" if remote else "installing"
+            out.append({"name": name, "label": m["label"], "note": m["note"], "status": status, "emotions": False})
+            continue
         ready = name == "navoiy" or _chatterbox_installed()
         status = "active" if active == name else "loading" if active == f"loading:{name}" else "ready" if ready else "installing"
         out.append({"name": name, "label": m["label"], "note": m["note"], "status": status,

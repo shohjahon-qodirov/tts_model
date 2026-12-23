@@ -23,6 +23,17 @@ mkdir -p /tmp/status && echo '{"ok":false,"status":"installing"}' > /tmp/status/
 python3 -m http.server 8000 --directory /tmp/status >/dev/null 2>&1 &
 PLACEHOLDER_PID=$!
 
+if [ "$ROLE" = "chatterbox" ]; then
+    # Second container: only the Chatterbox worker (always loaded), reached by the API over the Docker network.
+    echo "[bootstrap] role: chatterbox"
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential >/dev/null
+    DATA_DIR="$DATA" sh "$SRC/scripts/setup_chatterbox.sh"
+    kill "$PLACEHOLDER_PID" 2>/dev/null || true
+    wait "$PLACEHOLDER_PID" 2>/dev/null || true
+    cd "$SRC"
+    exec "$DATA/venv-cb/bin/python" -m uvicorn server.engines.chatterbox_worker:app --host 0.0.0.0 --port 8000 --log-level warning
+fi
+
 echo "[bootstrap] system packages"
 apt-get update -qq && apt-get install -y -qq --no-install-recommends git build-essential ffmpeg sox >/dev/null
 
@@ -65,7 +76,9 @@ if [ -z "$PANEL_PASSWORD" ]; then
 fi
 
 # The second model installs in the background; the panel shows it as "installing" until done.
-(DATA_DIR="$DATA" sh "$SRC/scripts/setup_chatterbox.sh" 2>&1 | tee "$DATA/chatterbox-setup.log") &
+if [ "$CB_REMOTE" != "1" ]; then
+    (DATA_DIR="$DATA" sh "$SRC/scripts/setup_chatterbox.sh" 2>&1 | tee "$DATA/chatterbox-setup.log") &
+fi
 
 echo "[bootstrap] starting API"
 kill "$PLACEHOLDER_PID" 2>/dev/null || true

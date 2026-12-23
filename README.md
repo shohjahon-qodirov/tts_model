@@ -122,7 +122,12 @@ Panel kodini o'zgartirish: `cd web && npm install && npm run build`
   (`server/engines/chatterbox_worker.py`). Birinchi ishga tushishda fonda
   o'rnatiladi (`scripts/setup_chatterbox.sh`, log `/data/chatterbox-setup.log`).
 
-Xotirada bir vaqtda bitta model turadi (8 GB limit). Boshqa model so'ralganda
+**Alohida konteyner rejimi (server01'da shunday):** Chatterbox o'z konteynerida
+(`ROLE=chatterbox`, 5 GB) doim yuklangan turadi; asosiy API (`CB_REMOTE=1`, 4 GB)
+uni Docker tarmog'ida `/health` orqali topadi va ovoz namunasini so'rov bilan
+yuboradi. Ikkala konteynerda bir xil `CB_SECRET` bo'lishi kerak.
+
+**Bitta konteyner rejimi:** xotirada bir vaqtda bitta model turadi (8 GB limit). Boshqa model so'ralganda
 joriysi bo'shatiladi va kerakligi yuklanadi, bu birinchi so'rovga 2–3 daqiqa
 qo'shadi. So'rovda `"model": "chatterbox"`; ro'yxat `GET /api/models`.
 
