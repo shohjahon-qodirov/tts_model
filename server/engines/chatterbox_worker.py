@@ -38,6 +38,9 @@ _state: dict = {}
 
 
 def _load():
+    import ctypes
+    import gc
+
     from safetensors.torch import load_file
     from chatterbox.models.s3gen import S3Gen
     from chatterbox.models.t3 import T3
@@ -50,19 +53,27 @@ def _load():
     if threads > 0:
         torch.set_num_threads(threads)
     t0 = time.time()
+    # assign=True keeps the loaded (memory-mapped) tensors instead of copying them
+    # into the freshly initialised ones, so each weight exists once in memory.
     ve = VoiceEncoder()
-    ve.load_state_dict(load_file(BASE_DIR / "ve.safetensors"))
     hp = T3Config()
     hp.text_tokens_dict_size = VOCAB_SIZE
     t3 = T3(hp=hp)
-    missing, _ = t3.load_state_dict(load_file(UZ_DIR / "t3_finetuned_merged.safetensors"), strict=False)
+    s3gen = S3Gen()
+    gc.collect()
+    ve.load_state_dict(load_file(BASE_DIR / "ve.safetensors"), assign=True)
+    missing, _ = t3.load_state_dict(load_file(UZ_DIR / "t3_finetuned_merged.safetensors"), strict=False, assign=True)
     if missing:
         raise RuntimeError(f"Uzbek T3 weights incomplete: {missing[:5]}")
-    s3gen = S3Gen()
-    s3gen.load_state_dict(load_file(BASE_DIR / "s3gen.safetensors"), strict=False)
+    missing, _ = s3gen.load_state_dict(load_file(BASE_DIR / "s3gen.safetensors"), strict=False, assign=True)
     tokenizer = EnTokenizer(str(UZ_DIR / "tokenizer.json"))
     engine = ChatterboxTTS(t3.eval(), s3gen.eval(), ve.eval(), tokenizer, "cpu", conds=None)
     _state["engine"] = engine
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except OSError:
+        pass
     log.info("loaded in %.1fs, threads=%d", time.time() - t0, torch.get_num_threads())
 
 
