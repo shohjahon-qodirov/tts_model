@@ -168,3 +168,40 @@ def get_setting(key: str, default: str | None = None) -> str | None:
 
 def set_setting(key: str, value: str) -> None:
     ex("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+def backup_bytes() -> bytes:
+    """A consistent copy of the whole database (sqlite online backup)."""
+    import tempfile
+
+    with _lock, tempfile.TemporaryDirectory() as d:
+        dst = sqlite3.connect(Path(d) / "backup.db")
+        conn().backup(dst)
+        dst.close()
+        return (Path(d) / "backup.db").read_bytes()
+
+
+def restore_bytes(data: bytes) -> None:
+    """Replace the database with an uploaded backup (checked before it is swapped in)."""
+    global _conn
+    tmp = DB_FILE.with_suffix(".restore")
+    tmp.write_bytes(data)
+    try:
+        c = sqlite3.connect(tmp)
+        tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or not {"users", "tokens"} <= tables:
+            raise ValueError("not a Refo TTS database")
+        if not c.execute("SELECT 1 FROM users WHERE role='admin' AND active=1").fetchone():
+            raise ValueError("backup has no active admin")
+        c.close()
+    except (sqlite3.DatabaseError, ValueError):
+        tmp.unlink(missing_ok=True)
+        raise
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+            _conn = None
+        for suffix in ("-wal", "-shm"):
+            Path(str(DB_FILE) + suffix).unlink(missing_ok=True)
+        tmp.replace(DB_FILE)
+        conn()

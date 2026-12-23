@@ -203,3 +203,31 @@ def stats(days: int = 14, user: str | None = None, p: Principal = Depends(requir
         "by_source": by_source,
         "by_user": by_user,
     }
+
+
+# --------------------------------------------------------------------------
+# Backup / restore of the database (users, tokens, logs, settings)
+# --------------------------------------------------------------------------
+
+@router.get("/backup")
+def backup(request: Request, p: Principal = Depends(require_admin)):
+    from fastapi.responses import Response
+
+    db.audit(p.username, "backup_downloaded", "", client_ip(request))
+    return Response(db.backup_bytes(), media_type="application/x-sqlite3",
+                    headers={"Content-Disposition": f'attachment; filename="refo-tts-{time.strftime("%Y%m%d")}.db"'})
+
+
+@router.post("/restore")
+async def restore(request: Request, p: Principal = Depends(require_admin)):
+    import sqlite3
+
+    data = await request.body()
+    if not data.startswith(b"SQLite format 3\x00") or len(data) > 200 * 1024 * 1024:
+        raise HTTPException(400, "not a SQLite file")
+    try:
+        db.restore_bytes(data)
+    except (ValueError, sqlite3.DatabaseError) as e:
+        raise HTTPException(400, f"backup rejected: {e}")
+    db.audit(p.username, "backup_restored", f"{len(data)} bytes", client_ip(request))
+    return {"ok": True}

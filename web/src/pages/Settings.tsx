@@ -126,6 +126,31 @@ export default function SettingsPage({ onUnauthorized }: { onUnauthorized: () =>
               </span>
             </div>
           </section>
+
+          <section className="panel settings-card">
+            <h2 className="panel-title">Zaxira nusxa</h2>
+            <p className="muted tiny">Foydalanuvchilar, tokenlar, loglar va sozlamalar bitta faylda. Serverni ko'chirishda yoki qayta o'rnatishda kerak bo'ladi.</p>
+            <a className="btn secondary" href="/api/backup">
+              <Icon name="download" />
+              Zaxirani yuklab olish
+            </a>
+            <label className="btn secondary">
+              <Icon name="upload" />
+              Zaxiradan tiklash
+              <input
+                type="file"
+                accept=".db"
+                hidden
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f || !confirm("Joriy ma'lumotlar zaxiradagisi bilan almashtiriladi. Davom etasizmi?")) return;
+                  const r = await fetch("/api/restore", { method: "POST", body: f, credentials: "same-origin" });
+                  if (r.ok) setSaved(true);
+                  else setError((await r.json().catch(() => ({ detail: "Xatolik" }))).detail);
+                }}
+              />
+            </label>
+          </section>
         </div>
       )}
     </div>
