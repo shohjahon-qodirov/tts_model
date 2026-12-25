@@ -20,6 +20,8 @@ qo'yiladigan audio (maqolani o'qib berish va h.k.) uchun CPU yetadi.
 
 ## server01'da ishga tushirish
 
+Serverdagi aniq sozlamalar (konteynerlar, portlar, xotira, sayt, DNS): [docs/deploy-server01.md](docs/deploy-server01.md).
+
 Serverda swap yo'q. Zaxira uchun 4 GB swap qo'shish tavsiya etiladi:
 
 ```sh
